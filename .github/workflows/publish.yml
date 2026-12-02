@@ -21,12 +21,22 @@ on:
         required: false
         default: false
         type: boolean
+      repo:
+        description: "Optional triggering source repo (e.g. VaultBSD/bsdupowerd) to fail-fast on missing/unsigned release"
+        required: false
+        default: ""
+        type: string
+      tag:
+        description: "Optional release tag associated with the triggering repo"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
 # Serialize publishes globally so concurrent port releases never overwrite each other's catalogue.
-# Because each run reconciles all enabled repos in repos.json, coalesced runs still pick up every release.
+# repository_dispatch always reconciles all enabled targets so coalesced runs never drop a target.
 concurrency:
   group: vaultbsd-ports-publish
   cancel-in-progress: false
@@ -38,12 +48,13 @@ jobs:
     outputs:
       targets: ${{ steps.resolve.outputs.targets }}
       has_targets: ${{ steps.resolve.outputs.has_targets }}
+      req_target: ${{ steps.resolve.outputs.req_target }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -53,7 +64,9 @@ jobs:
       - name: Compute target matrix
         id: resolve
         env:
-          REQ_TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || (github.event.client_payload.target || 'all') }}
+          # Always reconcile all enabled targets on repository_dispatch so concurrency coalescing
+          # can never silently drop a target.
+          REQ_TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'all' }}
         run: |
           node - <<'NODE'
           import {readFileSync, appendFileSync} from 'node:fs';
@@ -69,20 +82,20 @@ jobs:
             chosen = cfg.targets.filter((t) => enabledTargets.has(t));
           } else {
             if (!cfg.targets.includes(req)) {
-              console.error(`Unknown target "${req}". Valid targets: ${cfg.targets.join(', ')}`);
+              console.error(`Unknown target ${JSON.stringify(req)}. Valid targets: ${cfg.targets.join(', ')}`);
               process.exit(1);
             }
             chosen = enabledTargets.has(req) ? [req] : [];
           }
           console.log('Resolved targets:', JSON.stringify(chosen));
           appendFileSync(process.env.GITHUB_OUTPUT,
-            `targets=${JSON.stringify(chosen)}\nhas_targets=${chosen.length > 0}\n`);
+            `targets=${JSON.stringify(chosen)}\nhas_targets=${chosen.length > 0}\nreq_target=${req}\n`);
           NODE
 
   publish:
     name: Publish ${{ matrix.target }}/amd64
     needs: plan
-    if: needs.plan.outputs.has_targets == 'true'
+    if: needs.plan.outputs.has_targets == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -94,8 +107,6 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       R2_BUCKET: ${{ vars.R2_BUCKET || 'vaultbsd' }}
       FORCE_REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.force_rebuild || 'false' }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       AWS_REGION: auto
       AWS_DEFAULT_REGION: auto
       AWS_ENDPOINT_URL_S3: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
@@ -104,25 +115,38 @@ jobs:
       AWS_EC2_METADATA_DISABLED: "true"
       AWS_PAGER: ""
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Check configuration
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
+          PORTS_RELEASES_TOKEN: ${{ secrets.PORTS_RELEASES_TOKEN }}
         run: |
           missing=0
-          for v in CLOUDFLARE_ACCOUNT_ID AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+          for v in CLOUDFLARE_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY PKG_SIGNING_KEY PORTS_RELEASES_TOKEN; do
             if [ -z "${!v}" ]; then echo "::error::Missing variable/secret for $v"; missing=1; fi
           done
-          if [ -z "${{ secrets.PKG_SIGNING_KEY }}" ]; then echo "::error::Missing secret PKG_SIGNING_KEY"; missing=1; fi
-          if [ -z "${{ secrets.PORTS_RELEASES_TOKEN }}" ]; then echo "::error::Missing secret PORTS_RELEASES_TOKEN"; missing=1; fi
           exit "$missing"
+
+      - name: Ensure zstd is available
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq zstd
+          fi
 
       - name: Pull R2 packages, verify signed releases, and stage target
         id: stage
         env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           PORTS_RELEASES_TOKEN: ${{ secrets.PORTS_RELEASES_TOKEN }}
-          DISPATCH_REPO: ${{ github.event.client_payload.repo || '' }}
+          REQ_TARGET: ${{ needs.plan.outputs.req_target }}
+          DISPATCH_REPO: ${{ github.event_name == 'workflow_dispatch' && inputs.repo || (github.event.client_payload.repo || '') }}
+          DISPATCH_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || (github.event.client_payload.tag || '') }}
         run: bash scripts/stage-target.sh "${{ matrix.target }}"
 
       - name: Prepare signing key for FreeBSD VM
@@ -136,7 +160,7 @@ jobs:
 
       - name: Build and ML-DSA-87 sign pkg catalogue on FreeBSD
         if: steps.stage.outputs.changed == 'true'
-        uses: vmactions/freebsd-vm@v1
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
         with:
           release: "15.1"
           usesh: true
@@ -147,11 +171,18 @@ jobs:
             set -eu
             pkg -v
             umask 077
+            trap 'rm -f /tmp/repo.key' EXIT INT TERM HUP
             printf '%s' "$PKG_SIGNING_KEY_B64" | openssl base64 -d -A > /tmp/repo.key
-            trap 'rm -f /tmp/repo.key' EXIT
             pkg repo "work/${{ matrix.target }}/repo" "mldsa:/tmp/repo.key"
             ls -la "work/${{ matrix.target }}/repo/"
 
+      - name: Clear signing key from runner environment
+        if: always()
+        run: echo "PKG_SIGNING_KEY_B64=" >> "$GITHUB_ENV"
+
       - name: Publish signed catalogue and packages to R2
         if: steps.stage.outputs.changed == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: bash scripts/publish-r2.sh "${{ matrix.target }}"

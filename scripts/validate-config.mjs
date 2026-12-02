@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Validate repos.json allowlist, public keys, and package ownership uniqueness.
-import {readFileSync, existsSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+// Validate repos.json allowlist, Ed25519 public keys, glob safety, and package ownership uniqueness.
+import {createPublicKey} from 'node:crypto';
+import {lstatSync, readFileSync, realpathSync} from 'node:fs';
+import {join, resolve, sep} from 'node:path';
 
 const root = resolve(process.argv[2] || process.cwd());
 const configPath = join(root, 'repos.json');
@@ -41,80 +42,213 @@ if (!Array.isArray(cfg?.repos)) {
   fail('"repos" must be an array');
 }
 
+const keysDir = resolve(root, 'keys');
+let realKeysDir = null;
+try {
+  const keysStat = lstatSync(keysDir);
+  if (keysStat.isSymbolicLink() || !keysStat.isDirectory()) {
+    fail('keys/ must be a real directory (not a symlink)');
+  } else {
+    realKeysDir = realpathSync(keysDir);
+  }
+} catch {
+  // Handled when an enabled repo references keys/*.pub
+}
+
 const repoRe = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const pubkeyRe = /^keys\/[A-Za-z0-9][A-Za-z0-9._-]*\.pub$/;
 const pkgBaseRe = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+const assetGlobCharsRe = /^[A-Za-z0-9._+*?-]+$/;
 const seenRepos = new Set();
 const seenOwners = new Map();
+const claimsByTarget = new Map();
+const seenPubkeys = new Map();
+
+function validatePublicKey(repoLabel, enabled, keyPath) {
+  if (typeof keyPath !== 'string' || !pubkeyRe.test(keyPath) || keyPath.includes('..')) {
+    fail(`${repoLabel}: public key path must match keys/<name>.pub (got ${JSON.stringify(keyPath)})`);
+    return;
+  }
+
+  const absKey = resolve(root, keyPath);
+  if (!absKey.startsWith(keysDir + sep)) {
+    fail(`${repoLabel}: public key escapes keys/ directory (${keyPath})`);
+    return;
+  }
+
+  let st;
+  try {
+    st = lstatSync(absKey);
+  } catch {
+    if (enabled === true) {
+      fail(`${repoLabel}: enabled repo is missing public key file ${keyPath}`);
+    }
+    return;
+  }
+
+  if (st.isSymbolicLink()) {
+    fail(`${repoLabel}: public key ${keyPath} must not be a symlink`);
+    return;
+  }
+  if (!st.isFile()) {
+    fail(`${repoLabel}: public key ${keyPath} is not a regular file`);
+    return;
+  }
+
+  if (realKeysDir) {
+    const realKey = realpathSync(absKey);
+    if (!realKey.startsWith(realKeysDir + sep)) {
+      fail(`${repoLabel}: public key ${keyPath} resolves outside keys/ directory`);
+      return;
+    }
+  }
+
+  const pem = readFileSync(absKey, 'utf8');
+  if (pem.includes('PRIVATE KEY')) {
+    fail(`${repoLabel}: ${keyPath} contains PRIVATE KEY material!`);
+    return;
+  }
+  if (!pem.includes('-----BEGIN PUBLIC KEY-----')) {
+    fail(`${repoLabel}: ${keyPath} does not contain a PEM public key`);
+    return;
+  }
+
+  let keyObj;
+  try {
+    keyObj = createPublicKey(pem);
+  } catch (err) {
+    fail(`${repoLabel}: ${keyPath} failed PEM public key parsing: ${err.message}`);
+    return;
+  }
+
+  if (keyObj.asymmetricKeyType !== 'ed25519') {
+    fail(`${repoLabel}: ${keyPath} must be an Ed25519 public key (got ${keyObj.asymmetricKeyType || 'unknown'})`);
+    return;
+  }
+
+  const spkiB64 = keyObj.export({type: 'spki', format: 'der'}).toString('base64');
+  const prev = seenPubkeys.get(spkiB64);
+  if (prev) {
+    fail(`${repoLabel}: public key ${keyPath} duplicates key already used by ${prev}`);
+  } else {
+    seenPubkeys.set(spkiB64, `${repoLabel} (${keyPath})`);
+  }
+}
 
 for (const entry of cfg?.repos || []) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     fail('Each entry in "repos" must be an object');
     continue;
   }
-  const {repo, enabled, public_key: pubkey, packages} = entry;
+  const {repo, enabled, public_key: pubkey, public_keys: pubkeys, packages} = entry;
+  const repoLabel = typeof repo === 'string' && repo ? repo : '(unknown)';
 
-  if (typeof repo !== 'string' || !repoRe.test(repo)) {
+  if (typeof repo !== 'string' || !repoRe.test(repo) || repo.includes('..')) {
     fail(`Invalid repo slug: ${JSON.stringify(repo)}`);
-  } else if (seenRepos.has(repo)) {
-    fail(`Duplicate repo entry: ${repo}`);
   } else {
-    seenRepos.add(repo);
+    const [owner, name] = repo.split('/');
+    if (owner === '.' || owner === '..' || name === '.' || name === '..') {
+      fail(`Invalid repo slug: ${JSON.stringify(repo)}`);
+    } else if (seenRepos.has(repo)) {
+      fail(`Duplicate repo entry: ${repo}`);
+    } else {
+      seenRepos.add(repo);
+    }
   }
 
   if (typeof enabled !== 'boolean') {
-    fail(`${repo || '(unknown)'}: "enabled" must be a boolean`);
+    fail(`${repoLabel}: "enabled" must be a boolean`);
   }
 
-  if (typeof pubkey !== 'string' || !pubkeyRe.test(pubkey) || pubkey.includes('..')) {
-    fail(`${repo || '(unknown)'}: "public_key" must match keys/<name>.pub (got ${JSON.stringify(pubkey)})`);
+  const hasSingle = pubkey !== undefined;
+  const hasMulti = pubkeys !== undefined;
+  if (!hasSingle && !hasMulti) {
+    fail(`${repoLabel}: must specify "public_key" or "public_keys"`);
   } else {
-    const absKey = resolve(root, pubkey);
-    const keysDir = resolve(root, 'keys');
-    if (!absKey.startsWith(keysDir + '/')) {
-      fail(`${repo}: public_key escapes keys/ directory`);
-    } else if (existsSync(absKey) || enabled === true) {
-      if (!existsSync(absKey)) {
-        fail(`${repo}: enabled repo is missing public key file ${pubkey}`);
+    const keyPaths = [];
+    if (hasSingle) {
+      keyPaths.push(pubkey);
+    }
+    if (hasMulti) {
+      if (!Array.isArray(pubkeys) || pubkeys.length === 0) {
+        fail(`${repoLabel}: "public_keys" must be a non-empty array`);
       } else {
-        const pem = readFileSync(absKey, 'utf8');
-        if (pem.includes('PRIVATE KEY')) {
-          fail(`${repo}: ${pubkey} contains PRIVATE KEY material!`);
-        }
-        if (!pem.includes('-----BEGIN PUBLIC KEY-----')) {
-          fail(`${repo}: ${pubkey} does not contain a PEM public key`);
+        for (const kp of pubkeys) {
+          keyPaths.push(kp);
         }
       }
+    }
+    const seenInRepo = new Set();
+    for (const kp of keyPaths) {
+      if (typeof kp === 'string' && seenInRepo.has(kp)) {
+        fail(`${repoLabel}: duplicate public key path ${JSON.stringify(kp)}`);
+        continue;
+      }
+      if (typeof kp === 'string') {
+        seenInRepo.add(kp);
+      }
+      validatePublicKey(repoLabel, enabled, kp);
     }
   }
 
   if (!Array.isArray(packages) || !packages.length) {
-    fail(`${repo || '(unknown)'}: "packages" must be a non-empty array`);
+    fail(`${repoLabel}: "packages" must be a non-empty array`);
     continue;
   }
 
   for (const pkg of packages) {
     if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) {
-      fail(`${repo}: package entry must be an object`);
+      fail(`${repoLabel}: package entry must be an object`);
       continue;
     }
     const {target, pkg_base: pkgBase, asset_glob: assetGlob} = pkg;
     if (typeof target !== 'string' || !targetSet.has(target)) {
-      fail(`${repo}: unknown target ${JSON.stringify(target)}`);
+      fail(`${repoLabel}: unknown target ${JSON.stringify(target)}`);
     }
     if (typeof pkgBase !== 'string' || !pkgBaseRe.test(pkgBase)) {
-      fail(`${repo}: invalid pkg_base ${JSON.stringify(pkgBase)}`);
+      fail(`${repoLabel}: invalid pkg_base ${JSON.stringify(pkgBase)}`);
     }
-    if (typeof assetGlob !== 'string' || !assetGlob || assetGlob.includes('/') || assetGlob.includes('..')) {
-      fail(`${repo}: invalid asset_glob ${JSON.stringify(assetGlob)}`);
+    if (
+      typeof assetGlob !== 'string' ||
+      !assetGlob ||
+      assetGlob.includes('..') ||
+      assetGlob.startsWith('-') ||
+      !assetGlobCharsRe.test(assetGlob)
+    ) {
+      fail(`${repoLabel}: invalid asset_glob ${JSON.stringify(assetGlob)}`);
+    } else if (typeof pkgBase === 'string' && pkgBaseRe.test(pkgBase)) {
+      if (
+        !assetGlob.startsWith(`${pkgBase}-`) ||
+        !assetGlob.endsWith('.pkg') ||
+        assetGlob.length <= pkgBase.length + 5
+      ) {
+        fail(
+          `${repoLabel}: asset_glob ${JSON.stringify(assetGlob)} must match ${pkgBase}-<pattern>.pkg`,
+        );
+      }
     }
+
     if (typeof target === 'string' && typeof pkgBase === 'string') {
       const claimKey = `${target}::${pkgBase}`;
       const owner = seenOwners.get(claimKey);
       if (owner) {
-        fail(`Duplicate package claim for (${target}, ${pkgBase}): owned by both ${owner} and ${repo}`);
+        fail(`Duplicate package claim for (${target}, ${pkgBase}): owned by both ${owner} and ${repoLabel}`);
       } else {
-        seenOwners.set(claimKey, repo);
+        seenOwners.set(claimKey, repoLabel);
+        let list = claimsByTarget.get(target);
+        if (!list) {
+          list = [];
+          claimsByTarget.set(target, list);
+        }
+        for (const existing of list) {
+          if (pkgBase.startsWith(`${existing.pkgBase}-`) || existing.pkgBase.startsWith(`${pkgBase}-`)) {
+            fail(
+              `Prefix-overlapping pkg_base claim on target ${target}: ` +
+                `"${pkgBase}" (${repoLabel}) overlaps "${existing.pkgBase}" (${existing.repo})`,
+            );
+          }
+        }
+        list.push({pkgBase, repo: repoLabel});
       }
     }
   }

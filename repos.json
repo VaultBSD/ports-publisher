@@ -15,21 +15,6 @@
           "target": "releng-15.1",
           "pkg_base": "bsdupowerd",
           "asset_glob": "bsdupowerd-*.pkg"
-        },
-        {
-          "target": "releng-15.2",
-          "pkg_base": "bsdupowerd",
-          "asset_glob": "bsdupowerd-*.pkg"
-        },
-        {
-          "target": "stable-15",
-          "pkg_base": "bsdupowerd",
-          "asset_glob": "bsdupowerd-*.pkg"
-        },
-        {
-          "target": "current-16",
-          "pkg_base": "bsdupowerd",
-          "asset_glob": "bsdupowerd-*.pkg"
         }
       ]
     },
@@ -41,22 +26,22 @@
         {
           "target": "releng-15.1",
           "pkg_base": "mediatek-mt7925-kmod",
-          "asset_glob": "mediatek-mt7925-kmod-*.1501000.pkg"
+          "asset_glob": "mediatek-mt7925-kmod-*.1501000*.pkg"
         },
         {
           "target": "releng-15.2",
           "pkg_base": "mediatek-mt7925-kmod",
-          "asset_glob": "mediatek-mt7925-kmod-*.1502000.pkg"
+          "asset_glob": "mediatek-mt7925-kmod-*.1502000*.pkg"
         },
         {
           "target": "stable-15",
           "pkg_base": "mediatek-mt7925-kmod",
-          "asset_glob": "mediatek-mt7925-kmod-*.150?5??.pkg"
+          "asset_glob": "mediatek-mt7925-kmod-*.150?5??*.pkg"
         },
         {
           "target": "current-16",
           "pkg_base": "mediatek-mt7925-kmod",
-          "asset_glob": "mediatek-mt7925-kmod-*.1600???.pkg"
+          "asset_glob": "mediatek-mt7925-kmod-*.1600???*.pkg"
         }
       ]
     },
@@ -68,22 +53,22 @@
         {
           "target": "releng-15.1",
           "pkg_base": "acpi-asus-wmi-kmod",
-          "asset_glob": "acpi-asus-wmi-kmod-*.1501000.pkg"
+          "asset_glob": "acpi-asus-wmi-kmod-*.1501000*.pkg"
         },
         {
           "target": "releng-15.2",
           "pkg_base": "acpi-asus-wmi-kmod",
-          "asset_glob": "acpi-asus-wmi-kmod-*.1502000.pkg"
+          "asset_glob": "acpi-asus-wmi-kmod-*.1502000*.pkg"
         },
         {
           "target": "stable-15",
           "pkg_base": "acpi-asus-wmi-kmod",
-          "asset_glob": "acpi-asus-wmi-kmod-*.150?5??.pkg"
+          "asset_glob": "acpi-asus-wmi-kmod-*.150?5??*.pkg"
         },
         {
           "target": "current-16",
           "pkg_base": "acpi-asus-wmi-kmod",
-          "asset_glob": "acpi-asus-wmi-kmod-*.1600???.pkg"
+          "asset_glob": "acpi-asus-wmi-kmod-*.1600???*.pkg"
         }
       ]
     },
@@ -95,22 +80,22 @@
         {
           "target": "releng-15.1",
           "pkg_base": "dlink-rtl8192fu-kmod",
-          "asset_glob": "dlink-rtl8192fu-kmod-*.1501000.pkg"
+          "asset_glob": "dlink-rtl8192fu-kmod-*.1501000*.pkg"
         },
         {
           "target": "releng-15.2",
           "pkg_base": "dlink-rtl8192fu-kmod",
-          "asset_glob": "dlink-rtl8192fu-kmod-*.1502000.pkg"
+          "asset_glob": "dlink-rtl8192fu-kmod-*.1502000*.pkg"
         },
         {
           "target": "stable-15",
           "pkg_base": "dlink-rtl8192fu-kmod",
-          "asset_glob": "dlink-rtl8192fu-kmod-*.150?5??.pkg"
+          "asset_glob": "dlink-rtl8192fu-kmod-*.150?5??*.pkg"
         },
         {
           "target": "current-16",
           "pkg_base": "dlink-rtl8192fu-kmod",
-          "asset_glob": "dlink-rtl8192fu-kmod-*.1600???.pkg"
+          "asset_glob": "dlink-rtl8192fu-kmod-*.1600???*.pkg"
         }
       ]
     },
@@ -122,22 +107,22 @@
         {
           "target": "releng-15.1",
           "pkg_base": "mercusys-rtl8761bu-kmod",
-          "asset_glob": "mercusys-rtl8761bu-kmod-*.1501000.pkg"
+          "asset_glob": "mercusys-rtl8761bu-kmod-*.1501000*.pkg"
         },
         {
           "target": "releng-15.2",
           "pkg_base": "mercusys-rtl8761bu-kmod",
-          "asset_glob": "mercusys-rtl8761bu-kmod-*.1502000.pkg"
+          "asset_glob": "mercusys-rtl8761bu-kmod-*.1502000*.pkg"
         },
         {
           "target": "stable-15",
           "pkg_base": "mercusys-rtl8761bu-kmod",
-          "asset_glob": "mercusys-rtl8761bu-kmod-*.150?5??.pkg"
+          "asset_glob": "mercusys-rtl8761bu-kmod-*.150?5??*.pkg"
         },
         {
           "target": "current-16",
           "pkg_base": "mercusys-rtl8761bu-kmod",
-          "asset_glob": "mercusys-rtl8761bu-kmod-*.1600???.pkg"
+          "asset_glob": "mercusys-rtl8761bu-kmod-*.1600???*.pkg"
         }
       ]
     },
@@ -149,22 +134,22 @@
         {
           "target": "releng-15.1",
           "pkg_base": "virtio-gpu-drm-kmod",
-          "asset_glob": "virtio-gpu-drm-kmod-*.1501000.pkg"
+          "asset_glob": "virtio-gpu-drm-kmod-*.1501000*.pkg"
         },
         {
           "target": "releng-15.2",
           "pkg_base": "virtio-gpu-drm-kmod",
-          "asset_glob": "virtio-gpu-drm-kmod-*.1502000.pkg"
+          "asset_glob": "virtio-gpu-drm-kmod-*.1502000*.pkg"
         },
         {
           "target": "stable-15",
           "pkg_base": "virtio-gpu-drm-kmod",
-          "asset_glob": "virtio-gpu-drm-kmod-*.150?5??.pkg"
+          "asset_glob": "virtio-gpu-drm-kmod-*.150?5??*.pkg"
         },
         {
           "target": "current-16",
           "pkg_base": "virtio-gpu-drm-kmod",
-          "asset_glob": "virtio-gpu-drm-kmod-*.1600???.pkg"
+          "asset_glob": "virtio-gpu-drm-kmod-*.1600???*.pkg"
         }
       ]
     },
@@ -176,22 +161,22 @@
         {
           "target": "releng-15.1",
           "pkg_base": "asus-s0ix-kmod",
-          "asset_glob": "asus-s0ix-kmod-*.1501000.pkg"
+          "asset_glob": "asus-s0ix-kmod-*.1501000*.pkg"
         },
         {
           "target": "releng-15.2",
           "pkg_base": "asus-s0ix-kmod",
-          "asset_glob": "asus-s0ix-kmod-*.1502000.pkg"
+          "asset_glob": "asus-s0ix-kmod-*.1502000*.pkg"
         },
         {
           "target": "stable-15",
           "pkg_base": "asus-s0ix-kmod",
-          "asset_glob": "asus-s0ix-kmod-*.150?5??.pkg"
+          "asset_glob": "asus-s0ix-kmod-*.150?5??*.pkg"
         },
         {
           "target": "current-16",
           "pkg_base": "asus-s0ix-kmod",
-          "asset_glob": "asus-s0ix-kmod-*.1600???.pkg"
+          "asset_glob": "asus-s0ix-kmod-*.1600???*.pkg"
         }
       ]
     },
@@ -203,22 +188,22 @@
         {
           "target": "releng-15.1",
           "pkg_base": "intel-ax200-kmod",
-          "asset_glob": "intel-ax200-kmod-*.1501000.pkg"
+          "asset_glob": "intel-ax200-kmod-*.1501000*.pkg"
         },
         {
           "target": "releng-15.2",
           "pkg_base": "intel-ax200-kmod",
-          "asset_glob": "intel-ax200-kmod-*.1502000.pkg"
+          "asset_glob": "intel-ax200-kmod-*.1502000*.pkg"
         },
         {
           "target": "stable-15",
           "pkg_base": "intel-ax200-kmod",
-          "asset_glob": "intel-ax200-kmod-*.150?5??.pkg"
+          "asset_glob": "intel-ax200-kmod-*.150?5??*.pkg"
         },
         {
           "target": "current-16",
           "pkg_base": "intel-ax200-kmod",
-          "asset_glob": "intel-ax200-kmod-*.1600???.pkg"
+          "asset_glob": "intel-ax200-kmod-*.1600???*.pkg"
         }
       ]
     },
@@ -229,21 +214,6 @@
       "packages": [
         {
           "target": "releng-15.1",
-          "pkg_base": "tpm2-secure-boot",
-          "asset_glob": "tpm2-secure-boot-*.pkg"
-        },
-        {
-          "target": "releng-15.2",
-          "pkg_base": "tpm2-secure-boot",
-          "asset_glob": "tpm2-secure-boot-*.pkg"
-        },
-        {
-          "target": "stable-15",
-          "pkg_base": "tpm2-secure-boot",
-          "asset_glob": "tpm2-secure-boot-*.pkg"
-        },
-        {
-          "target": "current-16",
           "pkg_base": "tpm2-secure-boot",
           "asset_glob": "tpm2-secure-boot-*.pkg"
         }
