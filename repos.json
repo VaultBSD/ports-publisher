@@ -7,26 +7,245 @@
   ],
   "repos": [
     {
-      "repo": "VaultBSD/intel-ax200",
-      "enabled": false,
-      "public_key": "keys/intel-ax200.pub",
+      "repo": "VaultBSD/bsdupowerd",
+      "enabled": true,
+      "public_key": "keys/bsdupowerd.pub",
       "packages": [
         {
           "target": "releng-15.1",
-          "pkg_base": "intel-ax200-kmod",
-          "asset_glob": "intel-ax200-kmod-*.pkg"
+          "pkg_base": "bsdupowerd",
+          "asset_glob": "bsdupowerd-*.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "bsdupowerd",
+          "asset_glob": "bsdupowerd-*.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "bsdupowerd",
+          "asset_glob": "bsdupowerd-*.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "bsdupowerd",
+          "asset_glob": "bsdupowerd-*.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/mediatek-mt7925",
+      "enabled": true,
+      "public_key": "keys/mediatek-mt7925.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "mediatek-mt7925-kmod",
+          "asset_glob": "mediatek-mt7925-kmod-*.1501000.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "mediatek-mt7925-kmod",
+          "asset_glob": "mediatek-mt7925-kmod-*.1502000.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "mediatek-mt7925-kmod",
+          "asset_glob": "mediatek-mt7925-kmod-*.150?5??.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "mediatek-mt7925-kmod",
+          "asset_glob": "mediatek-mt7925-kmod-*.1600???.pkg"
         }
       ]
     },
     {
       "repo": "VaultBSD/acpi-asus-wmi",
-      "enabled": false,
+      "enabled": true,
       "public_key": "keys/acpi-asus-wmi.pub",
       "packages": [
         {
           "target": "releng-15.1",
           "pkg_base": "acpi-asus-wmi-kmod",
-          "asset_glob": "acpi-asus-wmi-kmod-*.pkg"
+          "asset_glob": "acpi-asus-wmi-kmod-*.1501000.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "acpi-asus-wmi-kmod",
+          "asset_glob": "acpi-asus-wmi-kmod-*.1502000.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "acpi-asus-wmi-kmod",
+          "asset_glob": "acpi-asus-wmi-kmod-*.150?5??.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "acpi-asus-wmi-kmod",
+          "asset_glob": "acpi-asus-wmi-kmod-*.1600???.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/dlink-rtl8192fu",
+      "enabled": true,
+      "public_key": "keys/dlink-rtl8192fu.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "dlink-rtl8192fu-kmod",
+          "asset_glob": "dlink-rtl8192fu-kmod-*.1501000.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "dlink-rtl8192fu-kmod",
+          "asset_glob": "dlink-rtl8192fu-kmod-*.1502000.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "dlink-rtl8192fu-kmod",
+          "asset_glob": "dlink-rtl8192fu-kmod-*.150?5??.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "dlink-rtl8192fu-kmod",
+          "asset_glob": "dlink-rtl8192fu-kmod-*.1600???.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/mercusys-rtl8761bu",
+      "enabled": true,
+      "public_key": "keys/mercusys-rtl8761bu.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "mercusys-rtl8761bu-kmod",
+          "asset_glob": "mercusys-rtl8761bu-kmod-*.1501000.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "mercusys-rtl8761bu-kmod",
+          "asset_glob": "mercusys-rtl8761bu-kmod-*.1502000.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "mercusys-rtl8761bu-kmod",
+          "asset_glob": "mercusys-rtl8761bu-kmod-*.150?5??.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "mercusys-rtl8761bu-kmod",
+          "asset_glob": "mercusys-rtl8761bu-kmod-*.1600???.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/drm-kmod",
+      "enabled": true,
+      "public_key": "keys/drm-kmod.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "drm-kmod",
+          "asset_glob": "drm-kmod-*.1501000.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "drm-kmod",
+          "asset_glob": "drm-kmod-*.1502000.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "drm-kmod",
+          "asset_glob": "drm-kmod-*.150?5??.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "drm-kmod",
+          "asset_glob": "drm-kmod-*.1600???.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/asus_s0ix",
+      "enabled": true,
+      "public_key": "keys/asus_s0ix.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "asus-s0ix-kmod",
+          "asset_glob": "asus-s0ix-kmod-*.1501000.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "asus-s0ix-kmod",
+          "asset_glob": "asus-s0ix-kmod-*.1502000.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "asus-s0ix-kmod",
+          "asset_glob": "asus-s0ix-kmod-*.150?5??.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "asus-s0ix-kmod",
+          "asset_glob": "asus-s0ix-kmod-*.1600???.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/intel-ax200",
+      "enabled": true,
+      "public_key": "keys/intel-ax200.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "intel-ax200-kmod",
+          "asset_glob": "intel-ax200-kmod-*.1501000.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "intel-ax200-kmod",
+          "asset_glob": "intel-ax200-kmod-*.1502000.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "intel-ax200-kmod",
+          "asset_glob": "intel-ax200-kmod-*.150?5??.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "intel-ax200-kmod",
+          "asset_glob": "intel-ax200-kmod-*.1600???.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/tpm2-secure-boot",
+      "enabled": true,
+      "public_key": "keys/tpm2-secure-boot.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "tpm2-secure-boot",
+          "asset_glob": "tpm2-secure-boot-*.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "tpm2-secure-boot",
+          "asset_glob": "tpm2-secure-boot-*.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "tpm2-secure-boot",
+          "asset_glob": "tpm2-secure-boot-*.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "tpm2-secure-boot",
+          "asset_glob": "tpm2-secure-boot-*.pkg"
         }
       ]
     }

@@ -1,6 +1,7 @@
 work/
 *.key
 *.pem
+*.token
 .env
 .env.*
 !keys/*.pub
