@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Validate repos.json and public keys
+        run: node scripts/validate-config.mjs
+
+      - name: Run unit tests
+        run: node --test tests/*.test.mjs
+
+      - name: Check shell script syntax
+        run: for f in scripts/*.sh; do bash -n "$f"; done

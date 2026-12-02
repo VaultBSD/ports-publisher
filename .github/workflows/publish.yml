@@ -1,0 +1,148 @@
+name: Verify, Sign, and Publish VaultBSD Packages
+
+on:
+  repository_dispatch:
+    types: [publish-package]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Target repository branch to reconcile"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - releng-15.1
+          - releng-15.2
+          - stable-15
+          - current-16
+      force_rebuild:
+        description: "Re-sign and re-publish even if package hashes did not change"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+# Serialize publishes globally so concurrent port releases never overwrite each other's catalogue.
+# Because each run reconciles all enabled repos in repos.json, coalesced runs still pick up every release.
+concurrency:
+  group: vaultbsd-ports-publish
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Resolve Publish Targets
+    runs-on: ubuntu-24.04
+    outputs:
+      targets: ${{ steps.resolve.outputs.targets }}
+      has_targets: ${{ steps.resolve.outputs.has_targets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Validate repos.json
+        run: node scripts/validate-config.mjs
+
+      - name: Compute target matrix
+        id: resolve
+        env:
+          REQ_TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || (github.event.client_payload.target || 'all') }}
+        run: |
+          node - <<'NODE'
+          import {readFileSync, appendFileSync} from 'node:fs';
+          const cfg = JSON.parse(readFileSync('repos.json', 'utf8'));
+          const req = process.env.REQ_TARGET || 'all';
+          const enabledTargets = new Set();
+          for (const r of cfg.repos) {
+            if (!r.enabled) continue;
+            for (const p of r.packages) enabledTargets.add(p.target);
+          }
+          let chosen;
+          if (req === 'all') {
+            chosen = cfg.targets.filter((t) => enabledTargets.has(t));
+          } else {
+            if (!cfg.targets.includes(req)) {
+              console.error(`Unknown target "${req}". Valid targets: ${cfg.targets.join(', ')}`);
+              process.exit(1);
+            }
+            chosen = enabledTargets.has(req) ? [req] : [];
+          }
+          console.log('Resolved targets:', JSON.stringify(chosen));
+          appendFileSync(process.env.GITHUB_OUTPUT,
+            `targets=${JSON.stringify(chosen)}\nhas_targets=${chosen.length > 0}\n`);
+          NODE
+
+  publish:
+    name: Publish ${{ matrix.target }}/amd64
+    needs: plan
+    if: needs.plan.outputs.has_targets == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        target: ${{ fromJson(needs.plan.outputs.targets) }}
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      R2_BUCKET: ${{ vars.R2_BUCKET || 'vaultbsd' }}
+      FORCE_REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.force_rebuild || 'false' }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_REGION: auto
+      AWS_DEFAULT_REGION: auto
+      AWS_ENDPOINT_URL_S3: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_PAGER: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check configuration
+        run: |
+          missing=0
+          for v in CLOUDFLARE_ACCOUNT_ID AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            if [ -z "${!v}" ]; then echo "::error::Missing variable/secret for $v"; missing=1; fi
+          done
+          if [ -z "${{ secrets.PKG_SIGNING_KEY }}" ]; then echo "::error::Missing secret PKG_SIGNING_KEY"; missing=1; fi
+          if [ -z "${{ secrets.PORTS_RELEASES_TOKEN }}" ]; then echo "::error::Missing secret PORTS_RELEASES_TOKEN"; missing=1; fi
+          exit "$missing"
+
+      - name: Pull R2 packages, verify signed releases, and stage target
+        id: stage
+        env:
+          PORTS_RELEASES_TOKEN: ${{ secrets.PORTS_RELEASES_TOKEN }}
+        run: bash scripts/stage-target.sh "${{ matrix.target }}"
+
+      - name: Build and ML-DSA-87 sign pkg catalogue on FreeBSD
+        if: steps.stage.outputs.changed == 'true'
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.1"
+          usesh: true
+          mem: 2048
+          cpu: 2
+          run: |
+            set -eu
+            pkg -v
+            umask 077
+            printf '%s\n' "$PKG_SIGNING_KEY" > /tmp/repo.key
+            trap 'rm -f /tmp/repo.key' EXIT
+            pkg repo "work/${{ matrix.target }}/repo" "mldsa:/tmp/repo.key"
+            ls -la "work/${{ matrix.target }}/repo/"
+        env:
+          PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
+
+      - name: Publish signed catalogue and packages to R2
+        if: steps.stage.outputs.changed == 'true'
+        run: bash scripts/publish-r2.sh "${{ matrix.target }}"

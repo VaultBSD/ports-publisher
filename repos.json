@@ -1,0 +1,34 @@
+{
+  "targets": [
+    "releng-15.1",
+    "releng-15.2",
+    "stable-15",
+    "current-16"
+  ],
+  "repos": [
+    {
+      "repo": "VaultBSD/intel-ax200",
+      "enabled": false,
+      "public_key": "keys/intel-ax200.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "intel-ax200-kmod",
+          "asset_glob": "intel-ax200-kmod-*.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/acpi-asus-wmi",
+      "enabled": false,
+      "public_key": "keys/acpi-asus-wmi.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "acpi-asus-wmi-kmod",
+          "asset_glob": "acpi-asus-wmi-kmod-*.pkg"
+        }
+      ]
+    }
+  ]
+}

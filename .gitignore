@@ -1,0 +1,6 @@
+work/
+*.key
+*.pem
+.env
+.env.*
+!keys/*.pub
