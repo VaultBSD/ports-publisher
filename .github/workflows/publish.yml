@@ -125,24 +125,32 @@ jobs:
           DISPATCH_REPO: ${{ github.event.client_payload.repo || '' }}
         run: bash scripts/stage-target.sh "${{ matrix.target }}"
 
+      - name: Prepare signing key for FreeBSD VM
+        if: steps.stage.outputs.changed == 'true'
+        env:
+          PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
+        run: |
+          b64="$(printf '%s\n' "$PKG_SIGNING_KEY" | base64 -w0)"
+          echo "::add-mask::${b64}"
+          echo "PKG_SIGNING_KEY_B64=${b64}" >> "$GITHUB_ENV"
+
       - name: Build and ML-DSA-87 sign pkg catalogue on FreeBSD
         if: steps.stage.outputs.changed == 'true'
         uses: vmactions/freebsd-vm@v1
         with:
           release: "15.1"
           usesh: true
+          envs: PKG_SIGNING_KEY_B64
           mem: 2048
           cpu: 2
           run: |
             set -eu
             pkg -v
             umask 077
-            printf '%s\n' "$PKG_SIGNING_KEY" > /tmp/repo.key
+            printf '%s' "$PKG_SIGNING_KEY_B64" | openssl base64 -d -A > /tmp/repo.key
             trap 'rm -f /tmp/repo.key' EXIT
             pkg repo "work/${{ matrix.target }}/repo" "mldsa:/tmp/repo.key"
             ls -la "work/${{ matrix.target }}/repo/"
-        env:
-          PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
 
       - name: Publish signed catalogue and packages to R2
         if: steps.stage.outputs.changed == 'true'
