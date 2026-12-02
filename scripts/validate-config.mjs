@@ -241,7 +241,10 @@ for (const entry of cfg?.repos || []) {
           claimsByTarget.set(target, list);
         }
         for (const existing of list) {
-          if (pkgBase.startsWith(`${existing.pkgBase}-`) || existing.pkgBase.startsWith(`${pkgBase}-`)) {
+          if (
+            existing.repo !== repoLabel &&
+            (pkgBase.startsWith(`${existing.pkgBase}-`) || existing.pkgBase.startsWith(`${pkgBase}-`))
+          ) {
             fail(
               `Prefix-overlapping pkg_base claim on target ${target}: ` +
                 `"${pkgBase}" (${repoLabel}) overlaps "${existing.pkgBase}" (${existing.repo})`,

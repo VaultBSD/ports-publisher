@@ -40,6 +40,15 @@ manifest_dir() {
   fi
 }
 
+matches_pkg_asset() {
+  local asset="$1" pkg_base="$2" glob="$3"
+  # Intentionally unquoted on RHS so $glob acts as a filename glob
+  [[ "$asset" == $glob ]] || return 1
+  [[ "$asset" == "${pkg_base}-"*.pkg ]] || return 1
+  local version_part="${asset#"${pkg_base}-"}"
+  [[ "$version_part" =~ ^[A-Za-z0-9._,+~]+\.pkg$ ]]
+}
+
 rm -rf -- "work/${target}"
 mkdir -p "$prev_all" "$all_dir"
 
@@ -151,8 +160,7 @@ for item in "${items[@]}"; do
   for a in "${asset_names[@]}"; do
     [[ "$a" == "SHA256SUMS" ]] && has_sums=true
     [[ "$a" == "SHA256SUMS.sig" ]] && has_sig=true
-    # Intentionally unquoted on RHS so $asset_glob acts as a filename glob
-    if [[ "$a" == $asset_glob ]]; then
+    if matches_pkg_asset "$a" "$pkg_base" "$asset_glob"; then
       matched_assets+=("$a")
     fi
   done
@@ -164,13 +172,13 @@ for item in "${items[@]}"; do
         exit 1
       fi
       mapfile -t repo_all_globs < <(
-        jq -r --arg r "$repo" '.repos[] | select(.repo == $r) | .packages[].asset_glob' repos.json
+        jq -r --arg r "$repo" '.repos[] | select(.repo == $r) | .packages[] | "\(.pkg_base)\t\(.asset_glob)"' repos.json
       )
       matched_any_target=false
-      for g in "${repo_all_globs[@]}"; do
+      for entry in "${repo_all_globs[@]}"; do
+        IFS=$'\t' read -r pb g <<< "$entry"
         for a in "${asset_names[@]}"; do
-          # Intentionally unquoted on RHS so $g acts as a filename glob
-          if [[ "$a" == $g ]]; then
+          if matches_pkg_asset "$a" "$pb" "$g"; then
             matched_any_target=true
             break 2
           fi
@@ -208,7 +216,7 @@ for item in "${items[@]}"; do
   gh release download "$tag" -R "$repo" \
     --pattern 'SHA256SUMS' \
     --pattern 'SHA256SUMS.sig' \
-    --pattern "$asset_glob" \
+    --pattern "${matched_assets[0]}" \
     --dir "$dl"
 
   shopt -s nullglob
