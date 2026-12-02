@@ -148,23 +148,23 @@
       "packages": [
         {
           "target": "releng-15.1",
-          "pkg_base": "drm-kmod",
-          "asset_glob": "drm-kmod-*.1501000.pkg"
+          "pkg_base": "virtio-gpu-drm-kmod",
+          "asset_glob": "virtio-gpu-drm-kmod-*.1501000.pkg"
         },
         {
           "target": "releng-15.2",
-          "pkg_base": "drm-kmod",
-          "asset_glob": "drm-kmod-*.1502000.pkg"
+          "pkg_base": "virtio-gpu-drm-kmod",
+          "asset_glob": "virtio-gpu-drm-kmod-*.1502000.pkg"
         },
         {
           "target": "stable-15",
-          "pkg_base": "drm-kmod",
-          "asset_glob": "drm-kmod-*.150?5??.pkg"
+          "pkg_base": "virtio-gpu-drm-kmod",
+          "asset_glob": "virtio-gpu-drm-kmod-*.150?5??.pkg"
         },
         {
           "target": "current-16",
-          "pkg_base": "drm-kmod",
-          "asset_glob": "drm-kmod-*.1600???.pkg"
+          "pkg_base": "virtio-gpu-drm-kmod",
+          "asset_glob": "virtio-gpu-drm-kmod-*.1600???.pkg"
         }
       ]
     },
