@@ -212,7 +212,7 @@ test('validate-config.mjs supports public_keys rotation array and enforces stric
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /Duplicate package claim/);
 
-    // 6) Reject prefix-overlapping pkg_base (foo vs foo-kmod) on same target
+    // 6) Reject prefix-overlapping pkg_base (foo vs foo-kmod) across different repos on same target
     writeFileSync(join(dir, 'repos.json'), JSON.stringify({
       targets: ['releng-15.1'],
       repos: [
@@ -233,6 +233,24 @@ test('validate-config.mjs supports public_keys rotation array and enforces stric
     res = spawnSync('node', [VALIDATOR, dir], {encoding: 'utf8'});
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /Prefix-overlapping pkg_base/);
+
+    // 6b) Allow prefix-overlapping flavors (noctalia-shell vs noctalia-shell-devel) within the SAME repo
+    writeFileSync(join(dir, 'repos.json'), JSON.stringify({
+      targets: ['releng-15.1'],
+      repos: [
+        {
+          repo: 'VaultBSD/noctalia-shell',
+          enabled: true,
+          public_key: 'keys/a-old.pub',
+          packages: [
+            {target: 'releng-15.1', pkg_base: 'noctalia-shell', asset_glob: 'noctalia-shell-*.pkg'},
+            {target: 'releng-15.1', pkg_base: 'noctalia-shell-devel', asset_glob: 'noctalia-shell-devel-*.pkg'},
+          ],
+        },
+      ],
+    }));
+    res = spawnSync('node', [VALIDATOR, dir], {encoding: 'utf8'});
+    assert.equal(res.status, 0, res.stderr);
 
     // 7) Reject path traversal in public_key and .. in repo slug
     writeFileSync(join(dir, 'repos.json'), JSON.stringify({
@@ -738,6 +756,11 @@ if (expr.includes('reqstr("name")')) {
     if (typeof data[k] !== 'string' || !data[k] || /[\\r\\n]/.test(data[k])) process.exit(1);
     console.log(data[k]);
   }
+} else if (expr.includes('reqstr("name")')) {
+  for (const k of ['name', 'version', 'abi']) {
+    if (typeof data[k] !== 'string' || !data[k] || /[\\r\\n]/.test(data[k])) process.exit(1);
+    console.log(data[k]);
+  }
 } else if (expr.includes('select(.target == $t)')) {
   for (const r of data.repos) {
     if (!r.enabled) continue;
@@ -748,9 +771,11 @@ if (expr.includes('reqstr("name")')) {
       }
     }
   }
-} else if (expr.includes('select(.repo == $r) | .packages[].asset_glob')) {
+} else if (expr.includes('select(.repo == $r) | .packages[]')) {
   for (const r of data.repos) {
-    if (r.repo === vars.r) for (const p of r.packages) console.log(p.asset_glob);
+    if (r.repo === vars.r) {
+      for (const p of r.packages) console.log(p.pkg_base + '\\t' + p.asset_glob);
+    }
   }
 } else if (expr === '.repo') console.log(data.repo);
 else if (expr === '.pkg_base') console.log(data.pkg_base);
@@ -816,6 +841,178 @@ else { console.error('Unsupported jq expr in test shim:', expr); process.exit(2)
     assert.match(res.stdout, /changed=true/);
     assert.doesNotThrow(() => statSync(join(dir, 'work', 'releng-15.1', 'repo', 'All', pkgName)));
     assert.throws(() => statSync(join(dir, 'work', 'releng-15.1', 'repo', 'All', 'stale-removed-0.1.0.pkg')));
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('stage-target.sh stages multi-flavor packages from one repo without glob collision', () => {
+  const dir = makeTempDir('pp-multi-');
+  try {
+    mkdirSync(join(dir, 'scripts'), {recursive: true});
+    mkdirSync(join(dir, 'keys'), {recursive: true});
+    mkdirSync(join(dir, 'bin'), {recursive: true});
+    mkdirSync(join(dir, 'r2-seed'), {recursive: true});
+    mkdirSync(join(dir, 'release-assets'), {recursive: true});
+
+    const stageCopy = join(dir, 'scripts', 'stage-target.sh');
+    const verifyCopy = join(dir, 'scripts', 'verify-release.sh');
+    copyFileSync(STAGER, stageCopy);
+    copyFileSync(VERIFIER, verifyCopy);
+    chmodSync(stageCopy, 0o755);
+    chmodSync(verifyCopy, 0o755);
+
+    const portKeys = makeEd25519Keypair(dir, 'noctalia-shell');
+    copyFileSync(portKeys.pub, join(dir, 'keys', 'noctalia-shell.pub'));
+
+    const relPkg = 'noctalia-shell-5.6.0.5.pkg';
+    const develPkg = 'noctalia-shell-devel-5.6.0.20261202.pkg';
+    const relBytes = makePkgArchive(join(dir, 'release-assets', relPkg), {
+      name: 'noctalia-shell',
+      version: '5.6.0.5',
+      abi: 'FreeBSD:15:amd64',
+    });
+    const develBytes = makePkgArchive(join(dir, 'release-assets', develPkg), {
+      name: 'noctalia-shell-devel',
+      version: '5.6.0.20261202',
+      abi: 'FreeBSD:15:amd64',
+    });
+
+    const sumsPath = join(dir, 'release-assets', 'SHA256SUMS');
+    const sigPath = join(dir, 'release-assets', 'SHA256SUMS.sig');
+    writeFileSync(
+      sumsPath,
+      `${sha256(relBytes)}  ${relPkg}\n${sha256(develBytes)}  ${develPkg}\n`,
+    );
+    signFile(portKeys.priv, sumsPath, sigPath);
+
+    writeFileSync(join(dir, 'repos.json'), JSON.stringify({
+      targets: ['releng-15.1'],
+      repos: [{
+        repo: 'VaultBSD/noctalia-shell',
+        enabled: true,
+        public_key: 'keys/noctalia-shell.pub',
+        packages: [
+          {target: 'releng-15.1', pkg_base: 'noctalia-shell', asset_glob: 'noctalia-shell-*.pkg'},
+          {target: 'releng-15.1', pkg_base: 'noctalia-shell-devel', asset_glob: 'noctalia-shell-devel-*.pkg'},
+        ],
+      }],
+    }));
+
+    const mockAws = join(dir, 'bin', 'aws');
+    writeFileSync(
+      mockAws,
+      `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == "s3" && "$2" == "sync" ]]; then
+  exit 0
+fi
+if [[ "$1" == "s3api" && "$2" == "head-object" ]]; then
+  echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2
+  exit 254
+fi
+exit 1
+`,
+    );
+    chmodSync(mockAws, 0o755);
+
+    const mockGh = join(dir, 'bin', 'gh');
+    writeFileSync(
+      mockGh,
+      `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == "api" ]]; then
+  printf '{"tag_name":"devel-5.6.0.20261202","assets":[{"name":"%s"},{"name":"%s"},{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]}\n' "${relPkg}" "${develPkg}"
+  exit 0
+fi
+if [[ "$1" == "release" && "$2" == "download" ]]; then
+  dl_dir=""
+  patterns=()
+  while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+      --dir) dl_dir="$2"; shift 2 ;;
+      --pattern) patterns+=("$2"); shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  for p in "\${patterns[@]}"; do
+    for src in "${join(dir, 'release-assets')}"/$p; do
+      [[ -e "$src" ]] && cp -a "$src" "$dl_dir"/
+    done
+  done
+  exit 0
+fi
+exit 1
+`,
+    );
+    chmodSync(mockGh, 0o755);
+
+    const hasRealJq = spawnSync('sh', ['-c', 'command -v jq'], {encoding: 'utf8'}).status === 0;
+    if (!hasRealJq) {
+      const shimJq = join(dir, 'bin', 'jq');
+      writeFileSync(
+        shimJq,
+        `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const vars = {};
+const pos = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '-c' || args[i] === '-r' || args[i] === '-er' || args[i] === '-re') continue;
+  if (args[i] === '--arg') { vars[args[i + 1]] = args[i + 2]; i += 2; }
+  else pos.push(args[i]);
+}
+const expr = pos[0];
+const input = pos[1] ? fs.readFileSync(pos[1], 'utf8') : fs.readFileSync(0, 'utf8');
+const data = JSON.parse(input);
+if (expr.includes('reqstr("name")')) {
+  for (const k of ['name', 'version', 'abi']) {
+    if (typeof data[k] !== 'string' || !data[k] || /[\\r\\n]/.test(data[k])) process.exit(1);
+    console.log(data[k]);
+  }
+} else if (expr.includes('select(.target == $t)')) {
+  for (const r of data.repos) {
+    if (!r.enabled) continue;
+    const pks = Array.from(new Set([...(r.public_keys || []), ...(r.public_key ? [r.public_key] : [])]));
+    for (const p of r.packages) {
+      if (p.target === vars.t) {
+        console.log(JSON.stringify({repo: r.repo, public_keys: pks, pkg_base: p.pkg_base, asset_glob: p.asset_glob}));
+      }
+    }
+  }
+} else if (expr.includes('select(.repo == $r) | .packages[]')) {
+  for (const r of data.repos) {
+    if (r.repo === vars.r) for (const p of r.packages) console.log(p.pkg_base + '\\t' + p.asset_glob);
+  }
+} else if (expr === '.repo') console.log(data.repo);
+else if (expr === '.pkg_base') console.log(data.pkg_base);
+else if (expr === '.asset_glob') console.log(data.asset_glob);
+else if (expr === '.public_keys[]') { for (const k of data.public_keys) console.log(k); }
+else if (expr === '.tag_name // empty') { if (data.tag_name) console.log(data.tag_name); }
+else if (expr === '.assets[].name') { for (const a of (data.assets || [])) console.log(a.name); }
+else if (expr === '.status // ""') console.log(data.status || '');
+else if (expr === '.message // ""') console.log(data.message || '');
+else { console.error('Unsupported jq expr in test shim:', expr); process.exit(2); }
+`,
+      );
+      chmodSync(shimJq, 0o755);
+    }
+
+    const res = spawnSync('bash', [stageCopy, 'releng-15.1'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
+        R2_BUCKET: 'vaultbsd-test',
+        PORTS_RELEASES_TOKEN: 'dummy-token',
+        DISPATCH_REPO: 'VaultBSD/noctalia-shell',
+        REQ_TARGET: 'all',
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /changed=true/);
+    assert.doesNotThrow(() => statSync(join(dir, 'work', 'releng-15.1', 'repo', 'All', relPkg)));
+    assert.doesNotThrow(() => statSync(join(dir, 'work', 'releng-15.1', 'repo', 'All', develPkg)));
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

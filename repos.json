@@ -218,6 +218,43 @@
           "asset_glob": "tpm2-secure-boot-*.pkg"
         }
       ]
+    },
+    {
+      "repo": "VaultBSD/noctalia-shell",
+      "enabled": true,
+      "public_key": "keys/noctalia-shell.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "noctalia-shell",
+          "asset_glob": "noctalia-shell-*.pkg"
+        },
+        {
+          "target": "releng-15.1",
+          "pkg_base": "noctalia-shell-devel",
+          "asset_glob": "noctalia-shell-devel-*.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "noctalia-shell",
+          "asset_glob": "noctalia-shell-*.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "noctalia-shell-devel",
+          "asset_glob": "noctalia-shell-devel-*.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "noctalia-shell",
+          "asset_glob": "noctalia-shell-*.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "noctalia-shell-devel",
+          "asset_glob": "noctalia-shell-devel-*.pkg"
+        }
+      ]
     }
   ]
 }
