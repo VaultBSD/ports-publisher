@@ -23,7 +23,8 @@ function makeTempDir(prefix) {
 function makeEd25519Keypair(dir) {
   const priv = join(dir, 'release.key');
   const pub = join(dir, 'release.pub');
-  execFileSync('openssl', ['genpkey', '-algorithm', 'ED25519', '-out', priv, '-outpubkey', pub]);
+  execFileSync('openssl', ['genpkey', '-algorithm', 'ED25519', '-out', priv]);
+  execFileSync('openssl', ['pkey', '-in', priv, '-pubout', '-out', pub]);
   return {priv, pub};
 }
 
