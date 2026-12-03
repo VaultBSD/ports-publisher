@@ -7,18 +7,6 @@
   ],
   "repos": [
     {
-      "repo": "VaultBSD/bsdupowerd",
-      "enabled": true,
-      "public_key": "keys/bsdupowerd.pub",
-      "packages": [
-        {
-          "target": "releng-15.1",
-          "pkg_base": "bsdupowerd",
-          "asset_glob": "bsdupowerd-*.pkg"
-        }
-      ]
-    },
-    {
       "repo": "VaultBSD/mediatek-mt7925",
       "enabled": true,
       "public_key": "keys/mediatek-mt7925.pub",
@@ -208,18 +196,6 @@
       ]
     },
     {
-      "repo": "VaultBSD/tpm2-secure-boot",
-      "enabled": true,
-      "public_key": "keys/tpm2-secure-boot.pub",
-      "packages": [
-        {
-          "target": "releng-15.1",
-          "pkg_base": "tpm2-secure-boot",
-          "asset_glob": "tpm2-secure-boot-*.pkg"
-        }
-      ]
-    },
-    {
       "repo": "VaultBSD/noctalia-shell",
       "enabled": true,
       "public_key": "keys/noctalia-shell.pub",
@@ -253,6 +229,30 @@
           "target": "stable-15",
           "pkg_base": "noctalia-shell-devel",
           "asset_glob": "noctalia-shell-devel-*.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/tpm2-secure-boot",
+      "enabled": true,
+      "public_key": "keys/tpm2-secure-boot.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "tpm2-secure-boot",
+          "asset_glob": "tpm2-secure-boot-*.pkg"
+        }
+      ]
+    },
+    {
+      "repo": "VaultBSD/bsdupowerd",
+      "enabled": true,
+      "public_key": "keys/bsdupowerd.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "bsdupowerd",
+          "asset_glob": "bsdupowerd-*.pkg"
         }
       ]
     }
