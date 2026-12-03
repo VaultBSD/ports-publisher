@@ -1,13 +1,9 @@
 name: Runner check
 
 # Proves that jobs run on our own self-hosted runners (and which ones).
-# Manual (workflow_dispatch). The temporary `push` trigger lets the check run from the PR branch
-# before this file exists on main; remove it afterwards.
+# Manual only (workflow_dispatch).
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/poudriere]
-    paths: [".github/workflows/runner-check.yml"]
 
 permissions:
   contents: read
