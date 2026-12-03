@@ -1,31 +1,102 @@
 # VaultBSD Ports Publisher
 
-Centralized release verification, **ML-DSA-87** catalogue signing, and Cloudflare R2 publisher for `https://ports.vaultbsd.org/`.
+Builds the VaultBSD ports tree ([`VaultBSD/ports`](https://github.com/VaultBSD/ports))
+with **poudriere**, signs the `pkg` catalogue with **ML-DSA-87** and publishes it to
+Cloudflare R2, which serves `https://ports.vaultbsd.org/`.
 
-Source port repositories never hold `PKG_SIGNING_KEY` or Cloudflare R2 write credentials. Instead:
+```text
+VaultBSD/ports  (port files, poudriere/targets.conf, poudriere/pkglist)
+      │  checkout (ports_ref)
+      ▼
+this repo, workflow_dispatch on the FreeBSD builder  [self-hosted, freebsd, poudriere]
+  scripts/build-target.sh <target>
+    ├─ poudriere bulk -j <jail> -p base-<branch> -O vaultbsd-overlay -b <pkg-branch> -f pkglist
+    ├─ keep only VaultBSD origins from All/ (deps come from the official FreeBSD repo)
+    └─ pkg repo work/<target>/repo mldsa:<PKG_SIGNING_KEY>
+  scripts/publish-r2.sh <target>
+    └─ verify ML-DSA header, sync All/, catalogue (meta.conf last), prune -> s3://vaultbsd/ports/<target>/amd64/
+```
 
-1. Each port repository builds its `.pkg`, writes `SHA256SUMS`, signs `SHA256SUMS` (`SHA256SUMS.sig`) with its own **Ed25519** release key, attaches them to a GitHub Release, and triggers this repository via `workflow_dispatch` (preferred, requiring only `Actions: Write` + `Contents: Read`) or `repository_dispatch` (`publish-package`).
-2. This repository's [publish workflow](.github/workflows/publish.yml) serializes runs globally, downloads the latest release for every enabled repository in [`repos.json`](repos.json), and verifies `SHA256SUMS.sig`, `pkg_base` filename ownership, SHA-256 digests, and the internal `.pkg` `+COMPACT_MANIFEST` (`name`, `version`, and target `abi`) via [`scripts/verify-release.sh`](scripts/verify-release.sh).
-3. `All/` is rebuilt cleanly from verified releases. If the staged `All/*.pkg` set changed (or catalogue files are missing in R2), a FreeBSD 15 VM builds and signs the combined repository catalogue (`pkg repo ./repo "mldsa:/tmp/repo.key"`) and [`scripts/publish-r2.sh`](scripts/publish-r2.sh) verifies the ML-DSA signature and atomically syncs packages and metadata (`meta.conf` last) to `s3://vaultbsd/ports/<target>/amd64/`.
+The source (module/project) repositories no longer contain port files, build
+`.pkg` archives or hold signing keys. They only tag releases; the ports tree pins
+those tags (`DISTVERSION`/`distinfo`). Only **this** repository holds
+`PKG_SIGNING_KEY` and the R2 write credentials.
 
-## Repository Secrets & Variables
+> [!IMPORTANT]
+> All workflows in this repository are `workflow_dispatch`-only. Keep GitHub
+> Actions disabled until you are ready to run a build, then trigger it by hand.
 
-Set in **Settings → Secrets and variables → Actions**:
+## Targets
+
+Defined in `VaultBSD/ports:poudriere/targets.conf`:
+
+| Target | Jail | src branch | base ports tree | deps fetched from |
+| --- | --- | --- | --- | --- |
+| `releng-15.1` | `vb151` | `releng/15.1` | `2026Q4` | quarterly |
+| `releng-15.2` | `vb152` | `releng/15.2` | `2026Q4` | quarterly |
+| `stable-15` | `vbstable15` | `stable/15` | `main` | latest |
+| `current-16` | `vbcurrent` | `main` | `main` | latest |
+
+Jails are built from `src.git` so `USES=kmod` ports find a matching `/usr/src`.
+Only origins listed in `poudriere/pkglist` are published (overlay packages);
+their dependencies come from the official FreeBSD repository.
+
+## Builder host setup (one time)
+
+1. FreeBSD 15.x amd64 with `pkg >= 2.9`, `poudriere` (or `poudriere-devel`), `git`,
+   `bash`, `py311-awscli` (or any `aws` CLI) and ZFS or UFS configured in
+   `/usr/local/etc/poudriere.conf` (`FREEBSD_HOST`, `ZPOOL`/`NO_ZFS`, `PKG_REPO_FROM_HOST=no`, ...).
+2. Install and register a GitHub Actions runner with labels `self-hosted,freebsd,poudriere`
+   (unprivileged user; allow it to run `poudriere` via `doas`/`sudo` or run the runner as root
+   on a dedicated, isolated host).
+3. Create jails and base ports trees:
+   ```sh
+   git clone https://github.com/VaultBSD/ports /tmp/vaultbsd-ports
+   PORTS_DIR=/tmp/vaultbsd-ports sh scripts/setup-builder.sh
+   ```
+
+## Repository secrets and variables
 
 | Kind | Name | Purpose |
 | --- | --- | --- |
 | Secret | `PKG_SIGNING_KEY` | ML-DSA-87 private key matching `https://ports.vaultbsd.org/public.key` |
-| Secret | `R2_ACCESS_KEY_ID` | Scoped R2 token Access Key ID (`Object Read & Write`, bucket `vaultbsd` only) |
-| Secret | `R2_SECRET_ACCESS_KEY` | Scoped R2 token Secret Access Key |
-| Secret | `PORTS_RELEASES_TOKEN` | Fine-Grained PAT with **Contents: Read-only** on enabled `VaultBSD/*` port repos |
-| Variable | `CLOUDFLARE_ACCOUNT_ID` | `f8a637d550981b8cc888d187522cf66b` |
+| Secret | `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | R2 token scoped to bucket `vaultbsd` (Object Read & Write) |
+| Secret | `PORTS_REPO_TOKEN` | Fine-grained PAT, **Contents: Read-only** on `VaultBSD/ports` |
+| Variable | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account id |
 | Variable | `R2_BUCKET` | `vaultbsd` (default) |
 
-## Onboarding a Port Repository
+The old per-port secrets (`RELEASE_SIGNING_KEY`, `PUBLISHER_DISPATCH_TOKEN`,
+`PORTS_RELEASES_TOKEN`) and `keys/*.pub`/`repos.json` are obsolete and can be
+deleted from the source repos once the migration is validated.
 
-1. Commit the port repository's Ed25519 **public** release key under `keys/<repo>.pub` (use `"public_keys": ["keys/old.pub", "keys/new.pub"]` during zero-downtime key rotation).
-2. Add or enable its entry in [`repos.json`](repos.json) (claiming its unique, non-overlapping `pkg_base` per target).
-3. Merge via PR (CI validates `repos.json` and rejects any private key, non-Ed25519 key, symlink, duplicate key, or duplicate/prefix-overlapping `pkg_base`).
-4. Run **Actions → Verify, Sign, and Publish VaultBSD Packages → Run workflow** (or trigger from the port's release workflow).
+## Running a build
 
-See `CI_GUIDELINE.md` in `VaultBSD/vaultbsd-terraform` for full source-repository setup instructions.
+**Actions → Build with poudriere, sign, and publish VaultBSD packages → Run workflow**
+
+| Input | Meaning |
+| --- | --- |
+| `target` | one target or `all` |
+| `ports_ref` | `VaultBSD/ports` ref to build (branch/tag/SHA) |
+| `refresh_jails` | update base ports trees and rebuild jails from src first (slow) |
+| `allow_partial` | publish although some ports failed/are missing (they are pruned from R2) |
+| `publish` | uncheck for a build-and-sign dry run (nothing uploaded) |
+
+A build fails by default if any listed port fails or is missing for the target,
+so a broken port can never silently remove a package from the repository.
+
+## Local/manual run on the builder
+
+```sh
+export PORTS_DIR=/path/to/VaultBSD/ports
+export PKG_SIGNING_KEY_FILE=/path/to/vaultbsd-repo.key
+sh scripts/build-target.sh releng-15.1          # -> work/releng-15.1/repo
+# AWS_* credentials in the environment:
+R2_BUCKET=vaultbsd bash scripts/publish-r2.sh releng-15.1
+```
+
+## Client side
+
+Unchanged: see `https://ports.vaultbsd.org/README.md` (mTLS client certificate,
+`public.key`, `pkg` repo config). The published layout
+`ports/<target>/amd64/{All/,meta.conf,data.pkg,packagesite.pkg}` is identical to
+the previous pipeline.
