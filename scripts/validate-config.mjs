@@ -217,6 +217,12 @@ for (const entry of cfg?.repos || []) {
     ) {
       fail(`${repoLabel}: invalid asset_glob ${JSON.stringify(assetGlob)}`);
     } else if (typeof pkgBase === 'string' && pkgBaseRe.test(pkgBase)) {
+      const qualifiedMatch = assetGlob.match(/--([A-Za-z0-9._-]+)\.pkg$/);
+      if (qualifiedMatch && typeof target === 'string' && qualifiedMatch[1] !== target) {
+        fail(
+          `${repoLabel}: asset_glob ${JSON.stringify(assetGlob)} target suffix --${qualifiedMatch[1]} does not match target ${JSON.stringify(target)}`,
+        );
+      }
       if (
         !assetGlob.startsWith(`${pkgBase}-`) ||
         !assetGlob.endsWith('.pkg') ||

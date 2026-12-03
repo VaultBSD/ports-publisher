@@ -41,12 +41,19 @@ manifest_dir() {
 }
 
 matches_pkg_asset() {
-  local asset="$1" pkg_base="$2" glob="$3"
+  local asset="$1" pkg_base="$2" glob="$3" item_target="$4"
   # Intentionally unquoted on RHS so $glob acts as a filename glob
   [[ "$asset" == $glob ]] || return 1
   [[ "$asset" == "${pkg_base}-"*.pkg ]] || return 1
-  local version_part="${asset#"${pkg_base}-"}"
-  [[ "$version_part" =~ ^[A-Za-z0-9._,+~]+\.pkg$ ]]
+  local suffix="${asset#"${pkg_base}-"}" version_no_ext=""
+  if [[ "$suffix" == *"--${item_target}.pkg" ]]; then
+    version_no_ext="${suffix%"--${item_target}.pkg"}"
+  elif [[ "$suffix" != *"--"* ]]; then
+    version_no_ext="${suffix%.pkg}"
+  else
+    return 1
+  fi
+  [[ "$version_no_ext" =~ ^[A-Za-z0-9._,+~]+$ ]]
 }
 
 rm -rf -- "work/${target}"
@@ -160,7 +167,7 @@ for item in "${items[@]}"; do
   for a in "${asset_names[@]}"; do
     [[ "$a" == "SHA256SUMS" ]] && has_sums=true
     [[ "$a" == "SHA256SUMS.sig" ]] && has_sig=true
-    if matches_pkg_asset "$a" "$pkg_base" "$asset_glob"; then
+    if matches_pkg_asset "$a" "$pkg_base" "$asset_glob" "$target"; then
       matched_assets+=("$a")
     fi
   done
@@ -172,13 +179,13 @@ for item in "${items[@]}"; do
         exit 1
       fi
       mapfile -t repo_all_globs < <(
-        jq -r --arg r "$repo" '.repos[] | select(.repo == $r) | .packages[] | "\(.pkg_base)\t\(.asset_glob)"' repos.json
+        jq -r --arg r "$repo" '.repos[] | select(.repo == $r) | .packages[] | "\(.target)\t\(.pkg_base)\t\(.asset_glob)"' repos.json
       )
       matched_any_target=false
       for entry in "${repo_all_globs[@]}"; do
-        IFS=$'\t' read -r pb g <<< "$entry"
+        IFS=$'\t' read -r t pb g <<< "$entry"
         for a in "${asset_names[@]}"; do
-          if matches_pkg_asset "$a" "$pb" "$g"; then
+          if matches_pkg_asset "$a" "$pb" "$g" "$t"; then
             matched_any_target=true
             break 2
           fi
@@ -246,8 +253,14 @@ for item in "${items[@]}"; do
 
   bash scripts/verify-release.sh "$chosen_pubkey" "$pkg_base" "$target" "${dl}/SHA256SUMS" "${dl}/SHA256SUMS.sig" "${pkgs[@]}"
 
-  cp -- "${pkgs[0]}" "$all_dir/"
-  summary_lines+=("- \`${repo}@${safe_tag}\`: \`$(basename -- "${pkgs[0]}")\`")
+  dl_base="$(basename -- "${pkgs[0]}")"
+  if [[ "$dl_base" == *"--${target}.pkg" ]]; then
+    staged_name="${dl_base%"--${target}.pkg"}.pkg"
+  else
+    staged_name="$dl_base"
+  fi
+  cp -- "${pkgs[0]}" "${all_dir}/${staged_name}"
+  summary_lines+=("- \`${repo}@${safe_tag}\`: \`${staged_name}\`")
 done
 
 after="$(manifest_dir "$all_dir" || true)"

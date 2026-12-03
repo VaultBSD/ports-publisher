@@ -87,17 +87,26 @@ parse_compact_manifest() {
 for pkg in "$@"; do
   [[ -f "$pkg" && ! -L "$pkg" ]] || { echo "ERROR: Package file not found or is a symlink: $pkg" >&2; exit 1; }
   name="$(basename -- "$pkg")"
-  # Enforce strict <pkg_base>-<version>.pkg naming (no hyphens in version_part) so a repo
-  # cannot spoof another package or collide with prefix-related pkg_base names.
+  # Enforce strict <pkg_base>-<version>.pkg or <pkg_base>-<version>--<target>.pkg naming
+  # (no hyphens in version_no_ext) so a repo cannot spoof another package or cross-target asset.
   if [[ "$name" != "${pkg_base}-"*.pkg ]]; then
     echo "ERROR: Package '$name' does not match allowed prefix '${pkg_base}-*.pkg'" >&2
     exit 1
   fi
-  version_part="${name#"${pkg_base}-"}"
-  if [[ ! "$version_part" =~ ^[A-Za-z0-9._,+~]+\.pkg$ ]]; then
+  suffix="${name#"${pkg_base}-"}"
+  if [[ "$suffix" == *"--${target}.pkg" ]]; then
+    version_no_ext="${suffix%"--${target}.pkg"}"
+  elif [[ "$suffix" != *"--"* ]]; then
+    version_no_ext="${suffix%.pkg}"
+  else
+    echo "ERROR: Package '$name' target suffix does not match target '${target}'" >&2
+    exit 1
+  fi
+  if [[ ! "$version_no_ext" =~ ^[A-Za-z0-9._,+~]+$ ]]; then
     echo "ERROR: Package '$name' has invalid version/extension suffix" >&2
     exit 1
   fi
+  canonical_name="${pkg_base}-${version_no_ext}.pkg"
 
   mapfile -t matches < <(
     awk -v target="$name" -- '
@@ -171,8 +180,8 @@ for pkg in "$@"; do
     echo "ERROR: +COMPACT_MANIFEST name '${m_name}' does not match expected pkg_base '${pkg_base}' in '$name'" >&2
     exit 1
   fi
-  if [[ "${pkg_base}-${m_version}.pkg" != "$name" ]]; then
-    echo "ERROR: +COMPACT_MANIFEST version '${m_version}' does not match filename '$name' (expected '${pkg_base}-${m_version}.pkg')" >&2
+  if [[ "${pkg_base}-${m_version}.pkg" != "$canonical_name" ]]; then
+    echo "ERROR: +COMPACT_MANIFEST version '${m_version}' does not match filename '$name' (expected '${canonical_name}')" >&2
     exit 1
   fi
   if [[ ! "$m_abi" =~ $abi_regex ]]; then
