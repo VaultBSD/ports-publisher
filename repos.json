@@ -241,6 +241,21 @@
           "target": "releng-15.1",
           "pkg_base": "tpm2-secure-boot",
           "asset_glob": "tpm2-secure-boot-*.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "tpm2-secure-boot",
+          "asset_glob": "tpm2-secure-boot-*--releng-15.2.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "tpm2-secure-boot",
+          "asset_glob": "tpm2-secure-boot-*--stable-15.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "tpm2-secure-boot",
+          "asset_glob": "tpm2-secure-boot-*--current-16.pkg"
         }
       ]
     },
@@ -253,6 +268,21 @@
           "target": "releng-15.1",
           "pkg_base": "bsdupowerd",
           "asset_glob": "bsdupowerd-*.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "bsdupowerd",
+          "asset_glob": "bsdupowerd-*--releng-15.2.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "bsdupowerd",
+          "asset_glob": "bsdupowerd-*--stable-15.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "bsdupowerd",
+          "asset_glob": "bsdupowerd-*--current-16.pkg"
         }
       ]
     }

@@ -279,6 +279,20 @@ test('validate-config.mjs supports public_keys rotation array and enforces stric
     res = spawnSync('node', [VALIDATOR, dir], {encoding: 'utf8'});
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /invalid asset_glob/);
+
+    // 9) Reject mismatched target suffix (--<other-target>.pkg)
+    writeFileSync(join(dir, 'repos.json'), JSON.stringify({
+      targets: ['releng-15.1', 'releng-15.2'],
+      repos: [{
+        repo: 'VaultBSD/a',
+        enabled: true,
+        public_key: 'keys/a-old.pub',
+        packages: [{target: 'releng-15.1', pkg_base: 'alpha', asset_glob: 'alpha-*--releng-15.2.pkg'}],
+      }],
+    }));
+    res = spawnSync('node', [VALIDATOR, dir], {encoding: 'utf8'});
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /does not match target/);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
@@ -774,7 +788,7 @@ if (expr.includes('reqstr("name")')) {
 } else if (expr.includes('select(.repo == $r) | .packages[]')) {
   for (const r of data.repos) {
     if (r.repo === vars.r) {
-      for (const p of r.packages) console.log(p.pkg_base + '\\t' + p.asset_glob);
+      for (const p of r.packages) console.log(p.target + '\\t' + p.pkg_base + '\\t' + p.asset_glob);
     }
   }
 } else if (expr === '.repo') console.log(data.repo);
@@ -982,7 +996,7 @@ if (expr.includes('reqstr("name")')) {
   }
 } else if (expr.includes('select(.repo == $r) | .packages[]')) {
   for (const r of data.repos) {
-    if (r.repo === vars.r) for (const p of r.packages) console.log(p.pkg_base + '\\t' + p.asset_glob);
+    if (r.repo === vars.r) for (const p of r.packages) console.log(p.target + '\\t' + p.pkg_base + '\\t' + p.asset_glob);
   }
 } else if (expr === '.repo') console.log(data.repo);
 else if (expr === '.pkg_base') console.log(data.pkg_base);
@@ -1013,6 +1027,184 @@ else { console.error('Unsupported jq expr in test shim:', expr); process.exit(2)
     assert.match(res.stdout, /changed=true/);
     assert.doesNotThrow(() => statSync(join(dir, 'work', 'releng-15.1', 'repo', 'All', relPkg)));
     assert.doesNotThrow(() => statSync(join(dir, 'work', 'releng-15.1', 'repo', 'All', develPkg)));
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('verify-release.sh and stage-target.sh support target-qualified --<target>.pkg assets across 15.x and current-16', () => {
+  const dir = makeTempDir('pp-qual-');
+  try {
+    mkdirSync(join(dir, 'scripts'), {recursive: true});
+    mkdirSync(join(dir, 'keys'), {recursive: true});
+    mkdirSync(join(dir, 'bin'), {recursive: true});
+    mkdirSync(join(dir, 'release-assets'), {recursive: true});
+
+    const stageCopy = join(dir, 'scripts', 'stage-target.sh');
+    const verifyCopy = join(dir, 'scripts', 'verify-release.sh');
+    copyFileSync(STAGER, stageCopy);
+    copyFileSync(VERIFIER, verifyCopy);
+    chmodSync(stageCopy, 0o755);
+    chmodSync(verifyCopy, 0o755);
+
+    const k = makeEd25519Keypair(dir, 'bsdupowerd');
+    copyFileSync(k.pub, join(dir, 'keys', 'bsdupowerd.pub'));
+
+    const assets = [
+      {file: 'bsdupowerd-0.1.1--releng-15.1.pkg', manifest: {name: 'bsdupowerd', version: '0.1.1', abi: 'FreeBSD:15:amd64'}},
+      {file: 'bsdupowerd-0.1.1--releng-15.2.pkg', manifest: {name: 'bsdupowerd', version: '0.1.1', abi: 'FreeBSD:15:amd64'}},
+      {file: 'bsdupowerd-0.1.1--stable-15.pkg', manifest: {name: 'bsdupowerd', version: '0.1.1', abi: 'FreeBSD:15:amd64'}},
+      {file: 'bsdupowerd-0.1.1--current-16.pkg', manifest: {name: 'bsdupowerd', version: '0.1.1', abi: 'FreeBSD:16:amd64'}},
+      {file: 'tpm2-secure-boot-0.0.2--current-16.pkg', manifest: {name: 'tpm2-secure-boot', version: '0.0.2', abi: 'FreeBSD:16:*'}},
+      {file: 'bad-abi-0.1.1--current-16.pkg', manifest: {name: 'bad-abi', version: '0.1.1', abi: 'FreeBSD:15:amd64'}},
+    ];
+
+    const sumLines = [];
+    for (const a of assets) {
+      const p = join(dir, 'release-assets', a.file);
+      const b = makePkgArchive(p, a.manifest);
+      sumLines.push(`${sha256(b)}  ${a.file}`);
+    }
+    const sumsPath = join(dir, 'release-assets', 'SHA256SUMS');
+    const sigPath = join(dir, 'release-assets', 'SHA256SUMS.sig');
+    writeFileSync(sumsPath, sumLines.join('\n') + '\n');
+    signFile(k.priv, sumsPath, sigPath);
+
+    // 1) verify-release.sh accepts qualified current-16 arch & noarch packages
+    let res = spawnSync('bash', [verifyCopy, k.pub, 'bsdupowerd', 'current-16', sumsPath, sigPath, join(dir, 'release-assets', 'bsdupowerd-0.1.1--current-16.pkg')], {encoding: 'utf8'});
+    assert.equal(res.status, 0, res.stderr);
+    res = spawnSync('bash', [verifyCopy, k.pub, 'tpm2-secure-boot', 'current-16', sumsPath, sigPath, join(dir, 'release-assets', 'tpm2-secure-boot-0.0.2--current-16.pkg')], {encoding: 'utf8'});
+    assert.equal(res.status, 0, res.stderr);
+
+    // 2) verify-release.sh rejects wrong target suffix on releng-15.1 and FreeBSD 15 ABI disguised as --current-16.pkg
+    res = spawnSync('bash', [verifyCopy, k.pub, 'bsdupowerd', 'releng-15.1', sumsPath, sigPath, join(dir, 'release-assets', 'bsdupowerd-0.1.1--releng-15.2.pkg')], {encoding: 'utf8'});
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /target suffix does not match/);
+    res = spawnSync('bash', [verifyCopy, k.pub, 'bad-abi', 'current-16', sumsPath, sigPath, join(dir, 'release-assets', 'bad-abi-0.1.1--current-16.pkg')], {encoding: 'utf8'});
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /incompatible with target 'current-16'/);
+
+    // 3) stage-target.sh stages releng-15.1 and current-16 cleanly as canonical bsdupowerd-0.1.1.pkg in All/
+    writeFileSync(join(dir, 'repos.json'), JSON.stringify({
+      targets: ['releng-15.1', 'releng-15.2', 'stable-15', 'current-16'],
+      repos: [{
+        repo: 'VaultBSD/bsdupowerd',
+        enabled: true,
+        public_key: 'keys/bsdupowerd.pub',
+        packages: [
+          {target: 'releng-15.1', pkg_base: 'bsdupowerd', asset_glob: 'bsdupowerd-*.pkg'},
+          {target: 'releng-15.2', pkg_base: 'bsdupowerd', asset_glob: 'bsdupowerd-*--releng-15.2.pkg'},
+          {target: 'stable-15', pkg_base: 'bsdupowerd', asset_glob: 'bsdupowerd-*--stable-15.pkg'},
+          {target: 'current-16', pkg_base: 'bsdupowerd', asset_glob: 'bsdupowerd-*--current-16.pkg'},
+        ],
+      }],
+    }));
+
+    const mockAws = join(dir, 'bin', 'aws');
+    writeFileSync(mockAws, `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == "s3" && "$2" == "sync" ]]; then exit 0; fi
+if [[ "$1" == "s3api" && "$2" == "head-object" ]]; then
+  echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2
+  exit 254
+fi
+exit 1
+`);
+    chmodSync(mockAws, 0o755);
+
+    const mockGh = join(dir, 'bin', 'gh');
+    writeFileSync(mockGh, `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == "api" ]]; then
+  printf '{"tag_name":"v0.1.1","assets":[{"name":"bsdupowerd-0.1.1--releng-15.1.pkg"},{"name":"bsdupowerd-0.1.1--releng-15.2.pkg"},{"name":"bsdupowerd-0.1.1--stable-15.pkg"},{"name":"bsdupowerd-0.1.1--current-16.pkg"},{"name":"SHA256SUMS"},{"name":"SHA256SUMS.sig"}]}\n'
+  exit 0
+fi
+if [[ "$1" == "release" && "$2" == "download" ]]; then
+  dl_dir=""
+  patterns=()
+  while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+      --dir) dl_dir="$2"; shift 2 ;;
+      --pattern) patterns+=("$2"); shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  for p in "\${patterns[@]}"; do
+    for src in "${join(dir, 'release-assets')}"/$p; do
+      [[ -e "$src" ]] && cp -a "$src" "$dl_dir"/
+    done
+  done
+  exit 0
+fi
+exit 1
+`);
+    chmodSync(mockGh, 0o755);
+
+    const hasRealJq = spawnSync('sh', ['-c', 'command -v jq'], {encoding: 'utf8'}).status === 0;
+    if (!hasRealJq) {
+      const shimJq = join(dir, 'bin', 'jq');
+      writeFileSync(shimJq, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const vars = {};
+const pos = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '-c' || args[i] === '-r' || args[i] === '-er' || args[i] === '-re') continue;
+  if (args[i] === '--arg') { vars[args[i + 1]] = args[i + 2]; i += 2; }
+  else pos.push(args[i]);
+}
+const expr = pos[0];
+const input = pos[1] ? fs.readFileSync(pos[1], 'utf8') : fs.readFileSync(0, 'utf8');
+const data = JSON.parse(input);
+if (expr.includes('reqstr("name")')) {
+  for (const k of ['name', 'version', 'abi']) {
+    if (typeof data[k] !== 'string' || !data[k] || /[\\r\\n]/.test(data[k])) process.exit(1);
+    console.log(data[k]);
+  }
+} else if (expr.includes('select(.target == $t)')) {
+  for (const r of data.repos) {
+    if (!r.enabled) continue;
+    const pks = Array.from(new Set([...(r.public_keys || []), ...(r.public_key ? [r.public_key] : [])]));
+    for (const p of r.packages) {
+      if (p.target === vars.t) {
+        console.log(JSON.stringify({repo: r.repo, public_keys: pks, pkg_base: p.pkg_base, asset_glob: p.asset_glob}));
+      }
+    }
+  }
+} else if (expr.includes('select(.repo == $r) | .packages[]')) {
+  for (const r of data.repos) {
+    if (r.repo === vars.r) for (const p of r.packages) console.log(p.target + '\\t' + p.pkg_base + '\\t' + p.asset_glob);
+  }
+} else if (expr === '.repo') console.log(data.repo);
+else if (expr === '.pkg_base') console.log(data.pkg_base);
+else if (expr === '.asset_glob') console.log(data.asset_glob);
+else if (expr === '.public_keys[]') { for (const k of data.public_keys) console.log(k); }
+else if (expr === '.tag_name // empty') { if (data.tag_name) console.log(data.tag_name); }
+else if (expr === '.assets[].name') { for (const a of (data.assets || [])) console.log(a.name); }
+else if (expr === '.status // ""') console.log(data.status || '');
+else if (expr === '.message // ""') console.log(data.message || '');
+else { console.error('Unsupported jq expr in test shim:', expr); process.exit(2); }
+`);
+      chmodSync(shimJq, 0o755);
+    }
+
+    for (const t of ['releng-15.1', 'current-16']) {
+      res = spawnSync('bash', [stageCopy, t], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
+          R2_BUCKET: 'vaultbsd-test',
+          PORTS_RELEASES_TOKEN: 'dummy-token',
+          DISPATCH_REPO: 'VaultBSD/bsdupowerd',
+          REQ_TARGET: t,
+        },
+      });
+      assert.equal(res.status, 0, res.stderr);
+      assert.match(res.stdout, /changed=true/);
+      assert.doesNotThrow(() => statSync(join(dir, 'work', t, 'repo', 'All', 'bsdupowerd-0.1.1.pkg')));
+      assert.throws(() => statSync(join(dir, 'work', t, 'repo', 'All', `bsdupowerd-0.1.1--${t}.pkg`)));
+    }
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
