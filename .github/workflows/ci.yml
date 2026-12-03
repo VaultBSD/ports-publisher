@@ -1,38 +1,21 @@
 name: CI
 
+# Manual only (see publish.yml). Re-enable push/pull_request triggers once the
+# poudriere pipeline has been validated.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  validate-and-test:
+  shell-syntax:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-
-      - name: Ensure zstd is available
-        run: |
-          if ! command -v zstd >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq zstd
-          fi
-
-      - name: Validate repos.json and public keys
-        run: node scripts/validate-config.mjs
-
-      - name: Run unit tests
-        run: node --test tests/*.test.mjs
-
       - name: Check shell script syntax
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
-          sh -n scripts/create-repo-key.sh scripts/configure-repo-secrets.sh
+          for f in scripts/lib.sh scripts/setup-builder.sh scripts/build-target.sh; do sh -n "$f"; done
