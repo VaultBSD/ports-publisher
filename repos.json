@@ -312,6 +312,33 @@
           "asset_glob": "freebsd-bt-hfp-kmod-*.1600???*.pkg"
         }
       ]
+    },
+    {
+      "repo": "VaultBSD/bsdbluezd",
+      "enabled": true,
+      "public_key": "keys/bsdbluezd.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "bsdbluezd",
+          "asset_glob": "bsdbluezd-*--releng-15.1.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "bsdbluezd",
+          "asset_glob": "bsdbluezd-*--releng-15.2.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "bsdbluezd",
+          "asset_glob": "bsdbluezd-*--stable-15.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "bsdbluezd",
+          "asset_glob": "bsdbluezd-*--current-16.pkg"
+        }
+      ]
     }
   ]
 }
