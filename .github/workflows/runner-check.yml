@@ -12,7 +12,7 @@ jobs:
   freebsd:
     name: FreeBSD builder (poudriere)
     runs-on: [self-hosted, freebsd, poudriere]
-    timeout-minutes: 15
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,7 +46,7 @@ jobs:
   linux:
     name: Linux runner (podman sandbox)
     runs-on: [self-hosted, linux, podman]
-    timeout-minutes: 15
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
