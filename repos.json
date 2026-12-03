@@ -285,6 +285,33 @@
           "asset_glob": "bsdupowerd-*--current-16.pkg"
         }
       ]
+    },
+    {
+      "repo": "VaultBSD/freebsd-bt-hfp",
+      "enabled": true,
+      "public_key": "keys/freebsd-bt-hfp.pub",
+      "packages": [
+        {
+          "target": "releng-15.1",
+          "pkg_base": "freebsd-bt-hfp-kmod",
+          "asset_glob": "freebsd-bt-hfp-kmod-*.1501000*.pkg"
+        },
+        {
+          "target": "releng-15.2",
+          "pkg_base": "freebsd-bt-hfp-kmod",
+          "asset_glob": "freebsd-bt-hfp-kmod-*.1502000*.pkg"
+        },
+        {
+          "target": "stable-15",
+          "pkg_base": "freebsd-bt-hfp-kmod",
+          "asset_glob": "freebsd-bt-hfp-kmod-*.150?5??*.pkg"
+        },
+        {
+          "target": "current-16",
+          "pkg_base": "freebsd-bt-hfp-kmod",
+          "asset_glob": "freebsd-bt-hfp-kmod-*.1600???*.pkg"
+        }
+      ]
     }
   ]
 }
