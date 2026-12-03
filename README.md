@@ -49,11 +49,12 @@ their dependencies come from the official FreeBSD repository.
 2. Install and register a GitHub Actions runner with labels `self-hosted,freebsd,poudriere`
    (unprivileged user; allow it to run `poudriere` via `doas`/`sudo` or run the runner as root
    on a dedicated, isolated host).
-3. Create jails and base ports trees:
-   ```sh
-   git clone https://github.com/VaultBSD/ports /tmp/vaultbsd-ports
-   PORTS_DIR=/tmp/vaultbsd-ports sh scripts/setup-builder.sh
-   ```
+3. Create jails and base ports trees: run the **Set up poudriere builder** workflow (or, on the host,
+   `PORTS_DIR=/path/to/VaultBSD/ports sh scripts/setup-builder.sh`).
+
+No FreeBSD machine? The local `github-runner` setup (`~/Dev/skynet/github-runner`, profile `freebsd`)
+runs a FreeBSD 15 VM under QEMU/KVM with poudriere and a FreeBSD runner (`github-act-runner`) carrying
+exactly these labels. The runner service runs as root inside the VM.
 
 ## Repository secrets and variables
 
