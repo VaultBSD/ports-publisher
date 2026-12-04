@@ -1,0 +1,71 @@
+name: Runner check
+
+# Proves that jobs run on our own self-hosted runners (and which ones).
+# Manual only (workflow_dispatch).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freebsd:
+    name: FreeBSD builder (poudriere)
+    runs-on: [self-hosted, freebsd, poudriere]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show runner identity
+        env:
+          RUNNER_NAME_CTX: ${{ runner.name }}
+          RUNNER_OS_CTX: ${{ runner.os }}
+          RUNNER_ARCH_CTX: ${{ runner.arch }}
+        run: |
+          set -eu
+          echo "runner.name=$RUNNER_NAME_CTX runner.os=$RUNNER_OS_CTX runner.arch=$RUNNER_ARCH_CTX"
+          uname -a
+          echo "whoami: $(id -un)"
+          test "$(uname -s)" = FreeBSD
+          test "$(id -u)" -eq 0
+          freebsd-version -ku
+      - name: Builder tooling
+        run: |
+          set -eu
+          poudriere version
+          pkg --version
+          node --version
+          aws --version
+          git --version
+          zpool list
+          sh scripts/lib.sh >/dev/null 2>&1 || true
+          sh -n scripts/build-target.sh scripts/setup-builder.sh scripts/lib.sh
+          echo "poudriere jails: $(poudriere jail -l -q 2>/dev/null | wc -l | tr -d ' ')"
+
+  linux:
+    name: Linux runner (podman sandbox)
+    runs-on: [self-hosted, linux, podman]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show runner identity
+        env:
+          RUNNER_NAME_CTX: ${{ runner.name }}
+        run: |
+          set -eu
+          echo "runner.name=$RUNNER_NAME_CTX"
+          uname -a
+          echo "whoami: $(id -un)"
+          test "$(uname -s)" = Linux
+          test "$(id -u)" -ne 0
+      - name: Shell syntax
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+      - name: Nested containers (podman / docker API)
+        run: |
+          set -eu
+          podman run --rm --pull=missing docker.io/library/alpine:3 sh -c 'echo nested podman ok'
+          docker run --rm --pull=missing docker.io/library/alpine:3 echo 'docker API ok'

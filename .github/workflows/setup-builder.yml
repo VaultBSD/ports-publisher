@@ -1,0 +1,38 @@
+name: Set up poudriere builder
+
+# Manual only. Creates the poudriere jails (built from src) and base ports trees on the FreeBSD
+# builder (e.g. the QEMU VM from the local github-runner setup). Idempotent; first run takes long.
+on:
+  workflow_dispatch:
+    inputs:
+      ports_ref:
+        description: "VaultBSD/ports ref providing poudriere/targets.conf"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vaultbsd-ports-publish
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    runs-on: [self-hosted, freebsd, poudriere]
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: VaultBSD/ports
+          ref: ${{ inputs.ports_ref }}
+          token: ${{ secrets.PORTS_REPO_TOKEN }}
+          path: ports
+          persist-credentials: false
+      - name: Create jails and ports trees
+        run: PORTS_DIR="$GITHUB_WORKSPACE/ports" sh scripts/setup-builder.sh
