@@ -67,5 +67,5 @@ jobs:
       - name: Nested containers (podman / docker API)
         run: |
           set -eu
-          podman run --rm docker.io/library/alpine:3 sh -c 'echo nested podman ok'
-          docker run --rm docker.io/library/alpine:3 echo 'docker API ok'
+          podman run --rm --pull=missing docker.io/library/alpine:3 sh -c 'echo nested podman ok'
+          docker run --rm --pull=missing docker.io/library/alpine:3 echo 'docker API ok'
