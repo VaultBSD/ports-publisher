@@ -22,7 +22,7 @@ require_ports_dir() {
 POUDRIERE_DATA=${POUDRIERE_DATA:-/usr/local/poudriere/data}
 export POUDRIERE_DATA
 
-OVERLAY_NAME=vaultbsd-overlay
+OVERLAY_NAME=vaultbsd_overlay
 
 # list_targets -> one target name per line
 list_targets() {
@@ -39,8 +39,8 @@ target_jail()         { target_field "$1" 2; }
 target_src_branch()   { target_field "$1" 3; }
 target_ports_branch() { target_field "$1" 4; }
 
-# Name of the poudriere base ports tree for a ports branch (2026Q4 -> base-2026Q4).
-ports_tree_name() { echo "base-$(echo "$1" | tr '/' '-')"; }
+# Name of the poudriere base ports tree for a ports branch (2026Q4 -> base_2026Q4).
+ports_tree_name() { echo "base_$(echo "$1" | tr '/-' '__')"; }
 
 # Prebuilt-package branch used by poudriere for dependencies.
 pkg_fetch_branch() {
