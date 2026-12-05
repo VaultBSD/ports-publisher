@@ -98,6 +98,7 @@ jobs:
       - name: Build, sign and publish
         env:
           PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
+          PORTS_REPO_TOKEN: ${{ secrets.PORTS_REPO_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           REQ_TARGET: ${{ inputs.target }}

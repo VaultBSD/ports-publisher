@@ -50,6 +50,102 @@ poudriere ports -c -p "$OVERLAY_NAME" -m null -M "$PORTS_DIR"
 list="$work/pkglist"
 print_pkglist "$target" > "$list"
 [ -s "$list" ] || die "no ports configured for target $target"
+
+# --- pre-fetch VaultBSD GitHub distfiles (private repos need PORTS_REPO_TOKEN)
+prefetch_vaultbsd_distfiles() {
+  [ -n "${PORTS_REPO_TOKEN:-}" ] || return 0
+  base_ports_dir=$(poudriere ports -l -q 2>/dev/null | awk -v t="$tree" '$1 == t { print $NF; exit }' || true)
+  [ -n "$base_ports_dir" ] && [ -d "$base_ports_dir" ] || die "base ports tree '$tree' directory not found"
+
+  distfiles_cache=$(awk -F= '
+    /^[[:space:]]*DISTFILES_CACHE=/ {
+      v = $2
+      sub(/[[:space:]]*#.*/, "", v)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+      gsub(/^["'\'']|["'\'']$/, "", v)
+      val = v
+    }
+    END { print val }
+  ' /usr/local/etc/poudriere.conf 2>/dev/null || true)
+  distfiles_cache=${distfiles_cache:-/usr/ports/distfiles}
+
+  while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    case "$item" in
+      *@*) origin=${item%%@*}; flavor=${item#*@} ;;
+      *)   origin=$item; flavor= ;;
+    esac
+    portdir="$PORTS_DIR/$origin"
+    vars=$(make -C "$portdir" PORTSDIR="$base_ports_dir" ${flavor:+FLAVOR="$flavor"} \
+      -V USE_GITHUB -V GH_ACCOUNT -V GH_PROJECT -V GH_TAGNAME -V DISTFILES -V DIST_SUBDIR -V DISTINFO_FILE)
+    {
+      IFS= read -r use_gh
+      IFS= read -r gh_account
+      IFS= read -r gh_project
+      IFS= read -r gh_tagname
+      IFS= read -r distfiles
+      IFS= read -r dist_subdir
+      IFS= read -r distinfo_file
+    } <<EOF
+$vars
+EOF
+    [ "$use_gh" = yes ] && [ "$gh_account" = VaultBSD ] || continue
+    [ -n "$gh_project" ] && [ -n "$gh_tagname" ] || continue
+    case "$distinfo_file" in
+      /*) ;;
+      *)  distinfo_file="$portdir/$distinfo_file" ;;
+    esac
+    [ -f "$distinfo_file" ] || die "missing distinfo file: $distinfo_file"
+
+    for df_spec in $distfiles; do
+      df=${df_spec%%:*}
+      rel=${dist_subdir:+$dist_subdir/}$df
+      dest="$distfiles_cache/$rel"
+      expected_sha=$(awk -v r="$rel" '
+        /^SHA256 \(/ {
+          s = $2
+          sub(/^\(/, "", s)
+          sub(/\)$/, "", s)
+          if (s == r) { print $4; exit }
+        }
+      ' "$distinfo_file")
+      [ -n "$expected_sha" ] || die "no SHA256 entry for '$rel' in $distinfo_file"
+
+      if [ -f "$dest" ] && [ "$(sha256 -q "$dest")" = "$expected_sha" ]; then
+        continue
+      fi
+
+      log "pre-fetching VaultBSD distfile $rel ($gh_project @ $gh_tagname)"
+      mkdir -p "$(dirname -- "$dest")"
+      tmp="${dest}.tmp.$$"
+      rm -f -- "$tmp"
+      fetched=0
+      for url in \
+        "https://codeload.github.com/VaultBSD/${gh_project}/tar.gz/${gh_tagname}" \
+        "https://github.com/VaultBSD/${gh_project}/archive/${gh_tagname}.tar.gz"
+      do
+        if printf 'header = "Authorization: Bearer %s"\n' "$PORTS_REPO_TOKEN" | \
+            curl -fsSL --config - -o "$tmp" "$url"; then
+          fetched=1
+          break
+        fi
+        rm -f -- "$tmp"
+      done
+      [ "$fetched" -eq 1 ] || die "failed to fetch $rel from VaultBSD/$gh_project ($gh_tagname)"
+
+      got_sha=$(sha256 -q "$tmp")
+      if [ "$got_sha" != "$expected_sha" ]; then
+        rm -f -- "$tmp"
+        die "checksum mismatch for $rel (got $got_sha, expected $expected_sha)"
+      fi
+      chmod 0644 "$tmp"
+      mv -f -- "$tmp" "$dest"
+    done
+  done < "$list"
+}
+
+prefetch_vaultbsd_distfiles
+
 log "building $(wc -l < "$list" | tr -d ' ') origins for $target (jail $jail, tree $tree, deps from pkg '$fetch_branch')"
 
 rc=0
