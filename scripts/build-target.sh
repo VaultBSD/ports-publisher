@@ -253,6 +253,10 @@ if command -v ccache >/dev/null 2>&1 && [ -d /var/cache/ccache ]; then
   CCACHE_DIR=/var/cache/ccache ccache -s || true
 fi
 
+# Drop any leftover uncommitted .building state from a previously cancelled/crashed
+# run so stale packages cannot poison -b dependency checks while keeping committed All/.
+rm -rf -- "$POUDRIERE_DATA/packages/${jail}-${tree}/.building"
+
 build_start=$(date +%s)
 rc=0
 poudriere bulk -j "$jail" -p "$tree" -O "$OVERLAY_NAME" -b "$fetch_branch" -f "$list" </dev/null || rc=$?
