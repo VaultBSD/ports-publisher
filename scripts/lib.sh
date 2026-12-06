@@ -76,7 +76,7 @@ validate_poudriere_conf() {
 
 sync_poudriere_config() {
   jail=${1:?Usage: sync_poudriere_config <jail>}
-  install -d -m 0755 /usr/local/etc/poudriere.d /var/cache/distfiles /var/cache/ccache
+  install -d -m 0755 /usr/local/etc/poudriere.d /var/cache/distfiles /var/cache/ccache /usr/local/poudriere/data/cache/tmp
   if [ ! -f /var/cache/ccache/ccache.conf ]; then
     cat > /var/cache/ccache/ccache.conf <<'CC'
 max_size = 20G
