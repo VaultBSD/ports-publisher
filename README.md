@@ -10,7 +10,7 @@ VaultBSD/ports  (port files, poudriere/targets.conf, poudriere/pkglist)
       ▼
 this repo, workflow_dispatch on the FreeBSD builder  [self-hosted, freebsd, poudriere]
   scripts/build-target.sh <target>
-    ├─ poudriere bulk -j <jail> -p base-<branch> -O vaultbsd-overlay -b <pkg-branch> -f pkglist
+    ├─ poudriere bulk -j <jail> -p base_<branch> -O vaultbsd_overlay -b <pkg-branch> -f pkglist
     ├─ keep only VaultBSD origins from All/ (deps come from the official FreeBSD repo)
     └─ pkg repo work/<target>/repo mldsa:<PKG_SIGNING_KEY>
   scripts/publish-r2.sh <target>
@@ -55,6 +55,13 @@ their dependencies come from the official FreeBSD repository.
 No FreeBSD machine? The local `github-runner` setup (`~/Dev/skynet/github-runner`, profile `freebsd`)
 runs a FreeBSD 15 VM under QEMU/KVM with poudriere and a FreeBSD runner (`github-act-runner`) carrying
 exactly these labels. The runner service runs as root inside the VM.
+
+### Local build caches
+
+- `ccache-static` at `/var/cache/ccache` (`20G`, compressed, `sloppiness=time_macros`) shared across jails
+- Distfiles cache at `/var/cache/distfiles` (pre-fetched with `PORTS_REPO_TOKEN` for private VaultBSD repos)
+- Persistent incremental poudriere package cache under `$POUDRIERE_DATA/packages/<jail>-<tree>` (`-b` fetches official deps)
+- `tmpfs` (`wrkdir data`, `TMPFS_LIMIT=8`) with `TMPFS_BLACKLIST` for large ports (`telegram-desktop*`, `tg_owt*`, `vesktop*`, `electron*`, `chromium*`, `llvm*`, `rust*`)
 
 ## Repository secrets and variables
 

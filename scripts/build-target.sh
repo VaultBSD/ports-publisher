@@ -32,19 +32,21 @@ repo="$work/repo"
 rm -rf -- "$work"
 mkdir -p "$repo/All"
 
+sync_poudriere_config "$jail"
+
 # --- refresh (optional) -----------------------------------------------------
 if [ "${REFRESH_JAILS:-0}" = 1 ]; then
   log "updating ports tree $tree"
-  poudriere ports -u -p "$tree"
+  poudriere ports -u -p "$tree" </dev/null
   log "updating jail $jail"
-  poudriere jail -u -j "$jail"
+  poudriere jail -u -j "$jail" </dev/null
 fi
 
 # --- overlay: this ports checkout layered on top of the base tree -----------
-if poudriere ports -l -q 2>/dev/null | awk '{print $1}' | grep -qx "$OVERLAY_NAME"; then
-  poudriere ports -d -p "$OVERLAY_NAME"
+if poudriere ports -l -q </dev/null 2>/dev/null | awk '{print $1}' | grep -qx "$OVERLAY_NAME"; then
+  poudriere ports -d -k -y -p "$OVERLAY_NAME" </dev/null
 fi
-poudriere ports -c -p "$OVERLAY_NAME" -m null -M "$PORTS_DIR"
+poudriere ports -c -p "$OVERLAY_NAME" -m null -M "$PORTS_DIR" </dev/null
 
 # --- build list ---------------------------------------------------------------
 list="$work/pkglist"
@@ -54,19 +56,15 @@ print_pkglist "$target" > "$list"
 # --- pre-fetch VaultBSD GitHub distfiles (private repos need PORTS_REPO_TOKEN)
 prefetch_vaultbsd_distfiles() {
   [ -n "${PORTS_REPO_TOKEN:-}" ] || return 0
-  base_ports_dir=$(poudriere ports -l -q 2>/dev/null | awk -v t="$tree" '$1 == t { print $NF; exit }' || true)
+  base_ports_dir=$(poudriere ports -l -q </dev/null 2>/dev/null | awk -v t="$tree" '$1 == t { print $NF; exit }' || true)
   [ -n "$base_ports_dir" ] && [ -d "$base_ports_dir" ] || die "base ports tree '$tree' directory not found"
 
-  distfiles_cache=$(awk -F= '
-    /^[[:space:]]*DISTFILES_CACHE=/ {
-      v = $2
-      sub(/[[:space:]]*#.*/, "", v)
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
-      gsub(/^["'\'']|["'\'']$/, "", v)
-      val = v
-    }
-    END { print val }
-  ' /usr/local/etc/poudriere.conf 2>/dev/null || true)
+  distfiles_cache=$(sh -e -c '
+    DISTFILES_CACHE=/usr/ports/distfiles
+    [ -f /usr/local/etc/poudriere.conf ] && . /usr/local/etc/poudriere.conf
+    [ -f /usr/local/etc/poudriere.d/poudriere.conf ] && . /usr/local/etc/poudriere.d/poudriere.conf
+    printf "%s\n" "$DISTFILES_CACHE"
+  ')
   distfiles_cache=${distfiles_cache:-/usr/ports/distfiles}
 
   while IFS= read -r item; do
@@ -148,9 +146,24 @@ prefetch_vaultbsd_distfiles
 
 log "building $(wc -l < "$list" | tr -d ' ') origins for $target (jail $jail, tree $tree, deps from pkg '$fetch_branch')"
 
+if command -v ccache >/dev/null 2>&1 && [ -d /var/cache/ccache ]; then
+  log "ccache stats before build:"
+  CCACHE_DIR=/var/cache/ccache ccache -s || true
+fi
+
+build_start=$(date +%s)
 rc=0
-poudriere bulk -j "$jail" -p "$tree" -O "$OVERLAY_NAME" -b "$fetch_branch" -f "$list" || rc=$?
-log "poudriere bulk exit code: $rc"
+poudriere bulk -j "$jail" -p "$tree" -O "$OVERLAY_NAME" -b "$fetch_branch" -f "$list" </dev/null || rc=$?
+build_end=$(date +%s)
+build_elapsed=$((build_end - build_start))
+log "poudriere bulk exit code: $rc (${build_elapsed}s)"
+
+ccache_summary=""
+if command -v ccache >/dev/null 2>&1 && [ -d /var/cache/ccache ]; then
+  log "ccache stats after build:"
+  ccache_summary=$(CCACHE_DIR=/var/cache/ccache ccache -s 2>/dev/null || true)
+  printf '%s\n' "$ccache_summary"
+fi
 
 # --- collect VaultBSD packages only (everything else comes from FreeBSD) ----
 pkgdir="$POUDRIERE_DATA/packages/${jail}-${tree}"
@@ -191,7 +204,16 @@ done
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
-    echo "### Target \`$target/amd64\` ($npkgs packages)"
+    echo "### Target \`$target/amd64\` ($npkgs packages, ${build_elapsed}s)"
     ls "$repo/All" | sed 's/^/- `/; s/$/`/'
+    if [ -n "$ccache_summary" ]; then
+      echo ""
+      echo "<details><summary>ccache stats</summary>"
+      echo ""
+      echo '```text'
+      printf '%s\n' "$ccache_summary"
+      echo '```'
+      echo "</details>"
+    fi
   } >> "$GITHUB_STEP_SUMMARY"
 fi

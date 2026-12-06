@@ -19,10 +19,11 @@ require_ports_dir
 [ "$(id -u)" -eq 0 ] || die "must run as root"
 command -v poudriere >/dev/null 2>&1 || die "poudriere is not installed"
 
-have_jail() { poudriere jail -l -q 2>/dev/null | awk '{print $1}' | grep -qx "$1"; }
-have_tree() { poudriere ports -l -q 2>/dev/null | awk '{print $1}' | grep -qx "$1"; }
+have_jail() { poudriere jail -l -q </dev/null 2>/dev/null | awk '{print $1}' | grep -qx "$1"; }
+have_tree() { poudriere ports -l -q </dev/null 2>/dev/null | awk '{print $1}' | grep -qx "$1"; }
 
-install -d -m 0755 /usr/local/etc/poudriere.d
+pkg info -e ccache-static >/dev/null 2>&1 || pkg install -y ccache-static
+validate_poudriere_conf
 
 for target in $(list_targets); do
   jail=$(target_jail "$target")
@@ -30,21 +31,21 @@ for target in $(list_targets); do
   pb=$(target_ports_branch "$target")
   tree=$(ports_tree_name "$pb")
 
+  sync_poudriere_config "$jail"
+
   if have_tree "$tree"; then
     log "ports tree $tree already exists"
   else
     log "creating ports tree $tree (git ports branch $pb)"
-    poudriere ports -c -p "$tree" -m git+https -B "$pb"
+    poudriere ports -c -p "$tree" -m git+https -B "$pb" </dev/null
   fi
 
   if have_jail "$jail"; then
     log "jail $jail already exists"
   else
     log "creating jail $jail from src branch $src (this builds world, takes a while)"
-    poudriere jail -c -j "$jail" -v "$src" -a amd64 -m git+https
+    poudriere jail -c -j "$jail" -v "$src" -a amd64 -m git+https </dev/null
   fi
-
-  install -m 0644 "$PORTS_DIR/poudriere/make.conf" "/usr/local/etc/poudriere.d/${jail}-make.conf"
 done
 
 log "builder ready"

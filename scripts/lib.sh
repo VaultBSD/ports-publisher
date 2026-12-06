@@ -64,3 +64,31 @@ print_pkglist() {
     }
   ' "$PORTS_DIR/poudriere/pkglist"
 }
+
+validate_poudriere_conf() {
+  if [ -f /usr/local/etc/poudriere.conf ]; then
+    sh -e -c '. /usr/local/etc/poudriere.conf' || die "invalid /usr/local/etc/poudriere.conf"
+  fi
+  if [ -f /usr/local/etc/poudriere.d/poudriere.conf ]; then
+    sh -e -c '. /usr/local/etc/poudriere.d/poudriere.conf' || die "invalid /usr/local/etc/poudriere.d/poudriere.conf"
+  fi
+}
+
+sync_poudriere_config() {
+  jail=${1:?Usage: sync_poudriere_config <jail>}
+  install -d -m 0755 /usr/local/etc/poudriere.d /var/cache/distfiles /var/cache/ccache
+  if [ ! -f /var/cache/ccache/ccache.conf ]; then
+    cat > /var/cache/ccache/ccache.conf <<'CC'
+max_size = 20G
+compression = true
+sloppiness = time_macros
+CC
+  fi
+  if [ -f "$PORTS_DIR/poudriere/poudriere.conf" ]; then
+    install -m 0644 "$PORTS_DIR/poudriere/poudriere.conf" /usr/local/etc/poudriere.d/poudriere.conf
+  fi
+  if [ -f "$PORTS_DIR/poudriere/make.conf" ]; then
+    install -m 0644 "$PORTS_DIR/poudriere/make.conf" "/usr/local/etc/poudriere.d/${jail}-make.conf"
+  fi
+  validate_poudriere_conf
+}
