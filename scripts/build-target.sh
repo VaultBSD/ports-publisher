@@ -8,8 +8,7 @@
 #   PORTS_DIR            checkout of VaultBSD/ports (required)
 #   PKG_SIGNING_KEY_FILE ML-DSA-87 private key (PEM) used by `pkg repo` (required)
 #   REFRESH_JAILS=1      update the base ports tree and the jail (src rebuild) first
-#   ALIGN_PORTS_TO_PKG_REPO=1
-#                        align base ports tree git HEAD to pkg.FreeBSD.org packagesite (default 1)
+#   ALIGN_BASE_TREE=1    align base ports tree git HEAD to pkg.FreeBSD.org packagesite (default 1; also honors ALIGN_PORTS_TO_PKG_REPO)
 #   ALLOW_PARTIAL=1      do not fail if some listed ports failed / are missing
 #   POUDRIERE_DATA       poudriere data dir (default /usr/local/poudriere/data)
 #
@@ -34,12 +33,16 @@ repo="$work/repo"
 rm -rf -- "$work"
 mkdir -p "$repo/All"
 
+align_base_tree=${ALIGN_BASE_TREE:-${ALIGN_PORTS_TO_PKG_REPO:-1}}
+
 sync_poudriere_config "$jail"
 
 # --- refresh (optional) -----------------------------------------------------
 if [ "${REFRESH_JAILS:-0}" = 1 ]; then
-  log "updating ports tree $tree"
-  poudriere ports -u -p "$tree" </dev/null
+  if [ "$align_base_tree" != 1 ]; then
+    log "updating ports tree $tree"
+    poudriere ports -u -p "$tree" </dev/null
+  fi
   log "updating jail $jail"
   poudriere jail -u -j "$jail" </dev/null
 fi
@@ -62,7 +65,7 @@ resolve_distfiles_cache() {
 }
 
 align_base_tree_to_pkg_repo() {
-  [ "${ALIGN_PORTS_TO_PKG_REPO:-1}" = 1 ] || return 0
+  [ "$align_base_tree" = 1 ] || return 0
   base_ports_dir=$(resolve_base_ports_dir)
   if [ ! -d "$base_ports_dir/.git" ]; then
     log "WARNING: $base_ports_dir is not a git checkout; skipping pkg-repo alignment"
