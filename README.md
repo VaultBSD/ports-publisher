@@ -59,7 +59,7 @@ exactly these labels. The runner service runs as root inside the VM.
 ### Local build caches
 
 - `ccache-static` at `/var/cache/ccache` (`20G`, compressed, `sloppiness=time_macros`) shared across jails
-- Distfiles cache at `/var/cache/distfiles` (pre-fetched with `PORTS_REPO_TOKEN` for private VaultBSD repos)
+- Distfiles cache at `/var/cache/distfiles` (pre-fetched with `PORTS_REPO_TOKEN` for private VaultBSD repos), also caching `.packagesite-FreeBSD-<abi>-amd64-<branch>.pkg` so `build-target.sh` aligns each base ports tree to the exact `ports_top_git_hash` of FreeBSD's official binary repository before building (`ALIGN_PORTS_TO_PKG_REPO=1` by default)
 - Persistent incremental poudriere package cache under `$POUDRIERE_DATA/packages/<jail>-<tree>` (`-b` fetches official deps)
 - `tmpfs` (`wrkdir data`, `TMPFS_LIMIT=8`) with `TMPFS_BLACKLIST` for large ports (`telegram-desktop*`, `tg_owt*`, `vesktop*`, `electron*`, `chromium*`, `llvm*`, `rust*`)
 

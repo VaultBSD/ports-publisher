@@ -8,6 +8,8 @@
 #   PORTS_DIR            checkout of VaultBSD/ports (required)
 #   PKG_SIGNING_KEY_FILE ML-DSA-87 private key (PEM) used by `pkg repo` (required)
 #   REFRESH_JAILS=1      update the base ports tree and the jail (src rebuild) first
+#   ALIGN_PORTS_TO_PKG_REPO=1
+#                        align base ports tree git HEAD to pkg.FreeBSD.org packagesite (default 1)
 #   ALLOW_PARTIAL=1      do not fail if some listed ports failed / are missing
 #   POUDRIERE_DATA       poudriere data dir (default /usr/local/poudriere/data)
 #
@@ -42,6 +44,111 @@ if [ "${REFRESH_JAILS:-0}" = 1 ]; then
   poudriere jail -u -j "$jail" </dev/null
 fi
 
+# --- shared path resolvers & binary-repo base-tree alignment ------------------
+resolve_base_ports_dir() {
+  base_dir=$(poudriere ports -l -q </dev/null 2>/dev/null | awk -v t="$tree" '$1 == t { print $NF; exit }' || true)
+  [ -n "$base_dir" ] && [ -d "$base_dir" ] || die "base ports tree '$tree' directory not found"
+  printf '%s\n' "$base_dir"
+}
+
+resolve_distfiles_cache() {
+  cache_dir=$(sh -e -c '
+    DISTFILES_CACHE=/usr/ports/distfiles
+    [ -f /usr/local/etc/poudriere.conf ] && . /usr/local/etc/poudriere.conf
+    [ -f /usr/local/etc/poudriere.d/poudriere.conf ] && . /usr/local/etc/poudriere.d/poudriere.conf
+    printf "%s\n" "$DISTFILES_CACHE"
+  ')
+  printf '%s\n' "${cache_dir:-/usr/ports/distfiles}"
+}
+
+align_base_tree_to_pkg_repo() {
+  [ "${ALIGN_PORTS_TO_PKG_REPO:-1}" = 1 ] || return 0
+  base_ports_dir=$(resolve_base_ports_dir)
+  if [ ! -d "$base_ports_dir/.git" ]; then
+    log "WARNING: $base_ports_dir is not a git checkout; skipping pkg-repo alignment"
+    return 0
+  fi
+
+  abi_major=$(poudriere jail -l -q </dev/null 2>/dev/null | awk -v j="$jail" '$1 == j { split($2, v, "."); print v[1]; exit }' || true)
+  case "$abi_major" in
+    ''|*[!0-9]*)
+      log "WARNING: could not determine ABI major version for jail '$jail'; skipping pkg-repo alignment"
+      return 0
+      ;;
+  esac
+
+  distfiles_cache=$(resolve_distfiles_cache)
+  mkdir -p "$distfiles_cache"
+  cache="$distfiles_cache/.packagesite-FreeBSD-${abi_major}-amd64-${fetch_branch}.pkg"
+  tmp="${cache}.tmp.$$"
+  url="https://pkg.FreeBSD.org/FreeBSD:${abi_major}:amd64/${fetch_branch}/packagesite.pkg"
+
+  rm -f -- "$tmp"
+  curl_rc=0
+  if [ -f "$cache" ]; then
+    curl -fsSL -z "$cache" -o "$tmp" "$url" || curl_rc=$?
+  else
+    curl -fsSL -o "$tmp" "$url" || curl_rc=$?
+  fi
+  if [ "$curl_rc" -ne 0 ]; then
+    rm -f -- "$tmp"
+    log "WARNING: failed to fetch $url (rc=$curl_rc); continuing with current $tree checkout"
+    return 0
+  fi
+  if [ -s "$tmp" ]; then
+    chmod 0644 "$tmp"
+    mv -f -- "$tmp" "$cache"
+  else
+    rm -f -- "$tmp"
+  fi
+  [ -s "$cache" ] || {
+    log "WARNING: empty packagesite cache $cache; continuing with current $tree checkout"
+    return 0
+  }
+
+  target_sha=$(tar -xOf "$cache" packagesite.yaml 2>/dev/null | awk '
+    /"ports_top_checkout_unclean":"no"/ {
+      ts = ""; sha = ""
+      if (match($0, /"build_timestamp":"[^"]+"/)) {
+        ts = substr($0, RSTART + 19, RLENGTH - 20)
+      }
+      if (match($0, /"ports_top_git_hash":"[^"]+"/)) {
+        sha = substr($0, RSTART + 22, RLENGTH - 23)
+      }
+      if (ts != "" && sha != "" && ts > best_ts) {
+        best_ts = ts
+        best_sha = sha
+      }
+    }
+    END { print best_sha }
+  ' || true)
+
+  if ! printf '%s\n' "$target_sha" | grep -Eq '^[0-9a-f]{40}$'; then
+    log "WARNING: could not extract valid ports_top_git_hash from $cache (got '${target_sha}'); continuing with current $tree checkout"
+    return 0
+  fi
+
+  current_sha=$(git -C "$base_ports_dir" rev-parse HEAD 2>/dev/null || true)
+  if [ "$current_sha" = "$target_sha" ]; then
+    log "base tree $tree already aligned to FreeBSD:${abi_major}:amd64/$fetch_branch ($target_sha)"
+    return 0
+  fi
+
+  log "aligning base tree $tree ($current_sha -> $target_sha) to FreeBSD:${abi_major}:amd64/$fetch_branch"
+  if ! git -C "$base_ports_dir" cat-file -e "${target_sha}^{commit}" 2>/dev/null; then
+    if ! git -C "$base_ports_dir" fetch --depth=1 origin "$target_sha" </dev/null; then
+      log "WARNING: failed to fetch $target_sha for $tree; continuing with $current_sha"
+      return 0
+    fi
+  fi
+  if ! git -C "$base_ports_dir" checkout -f --detach "$target_sha" </dev/null; then
+    log "WARNING: failed to checkout $target_sha in $base_ports_dir; continuing with $current_sha"
+    return 0
+  fi
+}
+
+align_base_tree_to_pkg_repo
+
 # --- overlay: this ports checkout layered on top of the base tree -----------
 if poudriere ports -l -q </dev/null 2>/dev/null | awk '{print $1}' | grep -qx "$OVERLAY_NAME"; then
   poudriere ports -d -k -y -p "$OVERLAY_NAME" </dev/null
@@ -56,16 +163,8 @@ print_pkglist "$target" > "$list"
 # --- pre-fetch VaultBSD GitHub distfiles (private repos need PORTS_REPO_TOKEN)
 prefetch_vaultbsd_distfiles() {
   [ -n "${PORTS_REPO_TOKEN:-}" ] || return 0
-  base_ports_dir=$(poudriere ports -l -q </dev/null 2>/dev/null | awk -v t="$tree" '$1 == t { print $NF; exit }' || true)
-  [ -n "$base_ports_dir" ] && [ -d "$base_ports_dir" ] || die "base ports tree '$tree' directory not found"
-
-  distfiles_cache=$(sh -e -c '
-    DISTFILES_CACHE=/usr/ports/distfiles
-    [ -f /usr/local/etc/poudriere.conf ] && . /usr/local/etc/poudriere.conf
-    [ -f /usr/local/etc/poudriere.d/poudriere.conf ] && . /usr/local/etc/poudriere.d/poudriere.conf
-    printf "%s\n" "$DISTFILES_CACHE"
-  ')
-  distfiles_cache=${distfiles_cache:-/usr/ports/distfiles}
+  base_ports_dir=$(resolve_base_ports_dir)
+  distfiles_cache=$(resolve_distfiles_cache)
 
   while IFS= read -r item; do
     [ -n "$item" ] || continue
