@@ -144,7 +144,7 @@ align_base_tree_to_pkg_repo() {
       return 0
     fi
   fi
-  if ! git -C "$base_ports_dir" checkout -f --detach "$target_sha" </dev/null; then
+  if ! git -C "$base_ports_dir" checkout -q -f -B "aligned-FreeBSD-${abi_major}-${fetch_branch}" "$target_sha" </dev/null; then
     log "WARNING: failed to checkout $target_sha in $base_ports_dir; continuing with $current_sha"
     return 0
   fi
