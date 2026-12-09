@@ -8,9 +8,9 @@
 #
 # Usage (as root): PORTS_DIR=/path/to/VaultBSD/ports scripts/setup-builder.sh
 #
-# Prerequisites on the builder (see README.md): FreeBSD 15.x amd64, pkg >= 2.9,
-# poudriere (or poudriere-devel), git, aws-cli, a configured
-# /usr/local/etc/poudriere.conf (ZPOOL/FREEBSD_HOST/...).
+# Prerequisites on the builder (see README.md): FreeBSD amd64 (kernel >= newest
+# target jail, e.g. 16.0-CURRENT for current-16), pkg >= 2.9, poudriere (or
+# poudriere-devel), git, aws-cli, and /usr/local/etc/poudriere.conf.
 set -eu
 . "$(dirname -- "$0")/lib.sh"
 require_ports_dir

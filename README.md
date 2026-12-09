@@ -43,8 +43,8 @@ their dependencies come from the official FreeBSD repository.
 
 ## Builder host setup (one time)
 
-1. FreeBSD 15.x amd64 with `pkg >= 2.9`, `poudriere` (or `poudriere-devel`), `git`,
-   `bash`, `py311-awscli` (or any `aws` CLI) and ZFS or UFS configured in
+1. FreeBSD `amd64` with host kernel `>=` newest target jail (i.e., `16.0-CURRENT` `GENERIC-NODEBUG` when building `current-16`), `pkg >= 2.9`, `poudriere` (or `poudriere-devel`), `git`,
+   `bash`, `py312-awscli` (or any `aws` CLI) and ZFS or UFS configured in
    `/usr/local/etc/poudriere.conf` (`FREEBSD_HOST`, `ZPOOL`/`NO_ZFS`, `PKG_REPO_FROM_HOST=no`, ...).
 2. Install and register a GitHub Actions runner with labels `self-hosted,freebsd,poudriere`
    (unprivileged user; allow it to run `poudriere` via `doas`/`sudo` or run the runner as root
@@ -53,7 +53,7 @@ their dependencies come from the official FreeBSD repository.
    `PORTS_DIR=/path/to/VaultBSD/ports sh scripts/setup-builder.sh`).
 
 No FreeBSD machine? The local `github-runner` setup (`~/Dev/skynet/github-runner`, profile `freebsd`)
-runs a FreeBSD 15 VM under QEMU/KVM with poudriere and a FreeBSD runner (`github-act-runner`) carrying
+runs a FreeBSD VM under QEMU/KVM (upgraded to `16.0-CURRENT` `pkgbase` via `FreeBSD:16:amd64/base_latest` with `FreeBSD-kernel-generic-nodebug`) with poudriere and a FreeBSD runner (`github-act-runner`) carrying
 exactly these labels. The runner service runs as root inside the VM.
 
 ### Local build caches
