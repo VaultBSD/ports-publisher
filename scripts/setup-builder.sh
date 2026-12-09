@@ -24,6 +24,8 @@ have_tree() { poudriere ports -l -q </dev/null 2>/dev/null | awk '{print $1}' | 
 
 pkg info -e ccache-static >/dev/null 2>&1 || pkg install -y ccache-static
 validate_poudriere_conf
+sysrc linux_enable=YES >/dev/null || true
+service linux start >/dev/null 2>&1 || true
 
 for target in $(list_targets); do
   jail=$(target_jail "$target")

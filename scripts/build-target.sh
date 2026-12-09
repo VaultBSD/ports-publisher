@@ -257,12 +257,31 @@ fi
 # run so stale packages cannot poison -b dependency checks while keeping committed All/.
 rm -rf -- "$POUDRIERE_DATA/packages/${jail}-${tree}/.building"
 
+if sh -e -c '
+  [ -f /usr/local/etc/poudriere.conf ] && . /usr/local/etc/poudriere.conf
+  [ -f /usr/local/etc/poudriere.d/poudriere.conf ] && . /usr/local/etc/poudriere.d/poudriere.conf
+  [ -z "${NOLINUX:-}" ]
+'; then
+  kldstat -q -m linux64elf >/dev/null 2>&1 || service linux onestart >/dev/null 2>&1 || true
+fi
+
 build_start=$(date +%s)
 rc=0
 poudriere bulk -j "$jail" -p "$tree" -O "$OVERLAY_NAME" -b "$fetch_branch" -f "$list" </dev/null || rc=$?
 build_end=$(date +%s)
 build_elapsed=$((build_end - build_start))
 log "poudriere bulk exit code: $rc (${build_elapsed}s)"
+
+if [ "$rc" -ne 0 ]; then
+  err_dir="$POUDRIERE_DATA/logs/bulk/${jail}-${tree}/latest/logs/errors"
+  if [ -d "$err_dir" ]; then
+    for err_log in "$err_dir"/*.log; do
+      [ -f "$err_log" ] || continue
+      echo "::warning::Tail of $(basename -- "$err_log")"
+      tail -n 120 "$err_log" || true
+    done
+  fi
+fi
 
 ccache_summary=""
 if command -v ccache >/dev/null 2>&1 && [ -d /var/cache/ccache ]; then
