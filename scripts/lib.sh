@@ -79,7 +79,9 @@ sync_poudriere_config() {
   install -d -m 0755 /usr/local/etc/poudriere.d /var/cache/distfiles /var/cache/ccache /usr/local/poudriere/data/cache/tmp
   if [ ! -f /var/cache/ccache/ccache.conf ]; then
     cat > /var/cache/ccache/ccache.conf <<'CC'
-max_size = 20G
+# 100G: the four target jails (15.1/15.2/stable-15/current-16) share this
+# cache; 20G filled up and evicted objects between builds.
+max_size = 100G
 compression = true
 sloppiness = time_macros
 CC

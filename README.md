@@ -58,9 +58,10 @@ exactly these labels. The runner service runs as root inside the VM.
 
 ### Local build caches
 
-- `ccache-static` at `/var/cache/ccache` (`20G`, compressed, `sloppiness=time_macros`) shared across jails
+- `ccache-static` at `/var/cache/ccache` (`100G`, compressed, `sloppiness=time_macros`) shared across jails
 - Distfiles cache at `/var/cache/distfiles` (pre-fetched with `PORTS_REPO_TOKEN` for private VaultBSD repos), also caching `.packagesite-FreeBSD-<abi>-amd64-<branch>.pkg` so `build-target.sh` aligns each base ports tree to the exact `ports_top_git_hash` of FreeBSD's official binary repository before building (`ALIGN_PORTS_TO_PKG_REPO=1` by default)
-- Persistent incremental poudriere package cache under `$POUDRIERE_DATA/packages/<jail>-<tree>` (`-b` fetches official deps)
+- Persistent incremental poudriere package cache under `$POUDRIERE_DATA/packages/<jail>-<tree>` (`-b` fetches official deps); every target keeps its own cache, so a rerun only rebuilds ports whose package version/options changed
+- All of the above live on the builder VM's ZFS pool (the `freebsd-vm` Podman volume), not in the job workspace, so cancelled/timed-out runs keep every package already committed. Only removing that volume (`podman compose down -v`, `podman volume rm`) or rebuilding a jail from scratch wipes the caches
 - `tmpfs` (`wrkdir data`, `TMPFS_LIMIT=8`) with `TMPFS_BLACKLIST` for large ports (`telegram-desktop*`, `tg_owt*`, `vesktop*`, `electron*`, `chromium*`, `llvm*`, `rust*`)
 
 ## Repository secrets and variables
