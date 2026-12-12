@@ -51,6 +51,11 @@ verify_mldsa_archive() {
 verify_mldsa_archive "${repo_dir}/data.pkg"
 verify_mldsa_archive "${repo_dir}/packagesite.pkg"
 
+if [ "${PURGE:-0}" = "1" ]; then
+  echo "Purging ${dst} before upload ..."
+  aws s3 rm "${dst}/" --recursive --only-show-errors
+fi
+
 echo "1/3 Uploading packages to ${dst}/All ..."
 aws s3 sync "${repo_dir}/All" "${dst}/All" --only-show-errors
 

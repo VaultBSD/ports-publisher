@@ -37,6 +37,11 @@ on:
         required: false
         default: true
         type: boolean
+      purge:
+        description: "Delete the target prefix in R2 before uploading (clean republish)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -105,6 +110,7 @@ jobs:
           REFRESH_JAILS: ${{ inputs.refresh_jails && '1' || '0' }}
           ALLOW_PARTIAL: ${{ inputs.allow_partial && '1' || '0' }}
           PUBLISH: ${{ inputs.publish }}
+          PURGE: ${{ inputs.purge && '1' || '0' }}
         run: |
           set -eu
           export PORTS_DIR="$GITHUB_WORKSPACE/ports"

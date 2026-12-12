@@ -89,6 +89,7 @@ deleted from the source repos once the migration is validated.
 | `refresh_jails` | update base ports trees and rebuild jails from src first (slow) |
 | `allow_partial` | publish although some ports failed/are missing (they are pruned from R2) |
 | `publish` | uncheck for a build-and-sign dry run (nothing uploaded) |
+| `purge` | delete the target prefix in R2 after the build succeeds, then upload everything fresh |
 
 A build fails by default if any listed port fails or is missing for the target,
 so a broken port can never silently remove a package from the repository.
@@ -101,6 +102,8 @@ export PKG_SIGNING_KEY_FILE=/path/to/vaultbsd-repo.key
 sh scripts/build-target.sh releng-15.1          # -> work/releng-15.1/repo
 # AWS_* credentials in the environment:
 R2_BUCKET=vaultbsd bash scripts/publish-r2.sh releng-15.1
+# clean republish (delete the target prefix first):
+PURGE=1 R2_BUCKET=vaultbsd bash scripts/publish-r2.sh releng-15.1
 ```
 
 ## Client side
