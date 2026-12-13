@@ -10,6 +10,7 @@
 #   REFRESH_JAILS=1      update the base ports tree and the jail (src rebuild) first
 #   ALIGN_BASE_TREE=1    align base ports tree git HEAD to pkg.FreeBSD.org packagesite (default 1; also honors ALIGN_PORTS_TO_PKG_REPO)
 #   ALLOW_PARTIAL=1      do not fail if some listed ports failed / are missing
+#   HEARTBEAT_SECONDS    progress heartbeat interval during bulk (default 300; 0 disables)
 #   POUDRIERE_DATA       poudriere data dir (default /usr/local/poudriere/data)
 #
 # Output: work/<target>/repo/{All/*.pkg,meta.conf,data.pkg,packagesite.pkg}
@@ -273,7 +274,64 @@ fi
 
 build_start=$(date +%s)
 rc=0
-poudriere bulk -j "$jail" -p "$tree" -O "$OVERLAY_NAME" -b "$fetch_branch" -f "$list" </dev/null || rc=$?
+
+# --- progress heartbeat --------------------------------------------------------
+# poudriere only prints a line when a port starts or finishes; a single long
+# port (devel/electron43 compiles Chromium from source, ~7h cold) is silent for
+# hours and looks like a stuck CI job. While bulk runs, emit a status line every
+# HEARTBEAT_SECONDS (default 300; 0 disables) with elapsed time, active build
+# processes, load, ccache counters and a tail of the most recently updated
+# poudriere log file (poudriere writes per-port build logs live under
+# logs/bulk/<jail>-<tree>/latest/), so the CI log shows real progress.
+HEARTBEAT_SECONDS=${HEARTBEAT_SECONDS:-300}
+
+hb_emit() {
+  hb_now=$(date +%s)
+  hb_elapsed=$((hb_now - build_start))
+  hb_hms=$(printf '%02d:%02d:%02d' $((hb_elapsed / 3600)) $((hb_elapsed % 3600 / 60)) $((hb_elapsed % 60)))
+  # bracketed first letters so the grep never matches its own command line;
+  # pgrep(1) on FreeBSD has no -c and matches less precisely than this
+  # shellcheck disable=SC2009
+  hb_procs=$(ps -axo command= | grep -Ec '([c]c1plus|[c]lang[0-9.]*|[n]inja|[l]d\.bfd|[r]ustc|[c]argo|[n]ode|[p]npm|[y]arn)' || true)
+  hb_top=$(ps -axo pcpu=,etime=,command= | sort -rn | head -3 | cut -c1-150 | tr '\n' ';' | sed 's/;$//')
+  hb_load=$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}')
+  hb_cc="n/a"
+  if command -v ccache >/dev/null 2>&1 && [ -d /var/cache/ccache ]; then
+    hb_cc=$(CCACHE_DIR=/var/cache/ccache ccache -s 2>/dev/null | grep -E 'Hits:|Misses:|hit rate' | tr -s ' ' | tr '\n' ';') || true
+  fi
+  hb_root="$POUDRIERE_DATA/logs/bulk/${jail}-${tree}"
+  hb_recent=$(find "$hb_root" -xdev -type f -mmin "-$(( (HEARTBEAT_SECONDS + 59) / 60 ))" 2>/dev/null | head -20 || true)
+  log "heartbeat ${hb_hms} elapsed | build_procs=${hb_procs:-0} | load:${hb_load:-?} | ccache:{${hb_cc:-n/a}} | top: ${hb_top:-none}"
+  if [ -n "$hb_recent" ]; then
+    hb_latest=$(printf '%s\n' "$hb_recent" | xargs ls -t 2>/dev/null | head -1 || true)
+    if [ -n "$hb_latest" ]; then
+      echo "--- heartbeat: tail of $hb_latest"
+      tail -n 4 "$hb_latest" 2>/dev/null | sed 's/^/    | /' || true
+    fi
+  fi
+}
+
+poudriere bulk -j "$jail" -p "$tree" -O "$OVERLAY_NAME" -b "$fetch_branch" -f "$list" </dev/null &
+bulk_pid=$!
+
+hb_pid=""
+if [ "${HEARTBEAT_SECONDS:-0}" -gt 0 ] 2>/dev/null; then
+  hb_emit || true
+  (
+    while :; do
+      sleep "$HEARTBEAT_SECONDS" || break
+      kill -0 "$bulk_pid" 2>/dev/null || break
+      hb_emit || true
+    done
+  ) &
+  hb_pid=$!
+fi
+
+wait "$bulk_pid" || rc=$?
+if [ -n "$hb_pid" ]; then
+  kill "$hb_pid" 2>/dev/null || true
+  wait "$hb_pid" 2>/dev/null || true
+fi
 build_end=$(date +%s)
 build_elapsed=$((build_end - build_start))
 log "poudriere bulk exit code: $rc (${build_elapsed}s)"
