@@ -200,6 +200,10 @@ EOF
 
     for df_spec in $distfiles; do
       df=${df_spec%%:*}
+      case "$df" in
+        "VaultBSD-${gh_project}-"*_GH0.tar.gz) ;;
+        *) continue ;;
+      esac
       rel=${dist_subdir:+$dist_subdir/}$df
       dest="$distfiles_cache/$rel"
       expected_sha=$(awk -v r="$rel" '
