@@ -345,8 +345,10 @@ if [ "$rc" -ne 0 ]; then
   if [ -d "$err_dir" ]; then
     for err_log in "$err_dir"/*.log; do
       [ -f "$err_log" ] || continue
-      echo "::warning::Tail of $(basename -- "$err_log")"
-      tail -n 120 "$err_log" || true
+      echo "::warning::Errors from $(basename -- "$err_log")"
+      grep -n -E '(error(\[E[0-9]+\])?:|ERROR:|FAILED:|fatal error:|ld(\.lld)?: error:|Assertion .* failed|Killed|No space left|Cannot allocate|could not compile|panicked at)' "$err_log" | tail -n 80 || true
+      echo "::warning::Tail of $(basename -- "$err_log") (excluding cargo:rerun-if-changed)"
+      grep -v 'cargo:rerun-if-changed=' "$err_log" | tail -n 200 || true
     done
   fi
 fi
