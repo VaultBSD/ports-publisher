@@ -1,0 +1,73 @@
+name: Generate port distinfo on FreeBSD
+
+# Manual only. Computes exact FreeBSD distinfo (including USES=npm:pnpm
+# node-modules archives) on the FreeBSD builder and uploads distinfo as an
+# artifact so VaultBSD/ports bumps stay 100% autonomous.
+on:
+  workflow_dispatch:
+    inputs:
+      origin:
+        description: "Port origin in VaultBSD/ports (e.g. editors/vscode)"
+        required: true
+        type: string
+      ports_ref:
+        description: "VaultBSD/ports ref (branch, tag, or SHA)"
+        required: true
+        default: "main"
+        type: string
+      target:
+        description: "Target whose base ports tree/jail is used (default: releng-15.2)"
+        required: true
+        default: "releng-15.2"
+        type: choice
+        options:
+          - releng-15.2
+          - releng-15.1
+          - stable-15
+          - current-16
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vaultbsd-ports-publish
+  cancel-in-progress: false
+
+jobs:
+  makesum:
+    name: makesum ${{ inputs.origin }} (${{ inputs.target }}) @ ${{ inputs.ports_ref }}
+    runs-on: [self-hosted, freebsd, poudriere]
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out VaultBSD/ports
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: VaultBSD/ports
+          ref: ${{ inputs.ports_ref }}
+          token: ${{ secrets.PORTS_REPO_TOKEN }}
+          path: ports
+          persist-credentials: false
+
+      - name: Run makesum on FreeBSD
+        env:
+          PORTS_REPO_TOKEN: ${{ secrets.PORTS_REPO_TOKEN }}
+          REQ_ORIGIN: ${{ inputs.origin }}
+          REQ_TARGET: ${{ inputs.target }}
+        run: |
+          set -eu
+          export PORTS_DIR="$GITHUB_WORKSPACE/ports"
+          chmod +x scripts/makesum-port.sh
+          sh scripts/makesum-port.sh "$REQ_ORIGIN" "$REQ_TARGET"
+
+      - name: Upload generated distinfo
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250b32a4c9d7349f # v6.0.0
+        with:
+          name: distinfo
+          path: ports/${{ inputs.origin }}/distinfo
+          if-no-files-found: error
+          retention-days: 7
