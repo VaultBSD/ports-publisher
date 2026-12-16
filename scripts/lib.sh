@@ -283,7 +283,7 @@ EOF
           *:*) ms_url=${ms%:*}; ms_group=${ms##*:} ;;
           *)   ms_url=$ms; ms_group= ;;
         esac
-        if [ -n "$df_group" ] && [ "$ms_group" != "$df_group" ]; then
+        if [ "$df_group" != "$ms_group" ]; then
           continue
         fi
         case "$ms_url" in
