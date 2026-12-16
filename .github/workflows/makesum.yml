@@ -64,10 +64,15 @@ jobs:
           chmod +x scripts/makesum-port.sh
           sh scripts/makesum-port.sh "$REQ_ORIGIN" "$REQ_TARGET"
 
-      - name: Upload generated distinfo
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250b32a4c9d7349f # v6.0.0
-        with:
-          name: distinfo
-          path: ports/${{ inputs.origin }}/distinfo
-          if-no-files-found: error
-          retention-days: 7
+      - name: Emit generated distinfo
+        env:
+          REQ_ORIGIN: ${{ inputs.origin }}
+        run: |
+          set -eu
+          echo "=== DISTINFO_BEGIN ==="
+          cat "$GITHUB_WORKSPACE/ports/$REQ_ORIGIN/distinfo"
+          echo "=== DISTINFO_END ==="
+          echo "=== DISTINFO_B64_BEGIN ==="
+          openssl base64 -A -in "$GITHUB_WORKSPACE/ports/$REQ_ORIGIN/distinfo"
+          echo ""
+          echo "=== DISTINFO_B64_END ==="
