@@ -343,12 +343,17 @@ log "poudriere bulk exit code: $rc (${build_elapsed}s)"
 if [ "$rc" -ne 0 ]; then
   err_dir="$POUDRIERE_DATA/logs/bulk/${jail}-${tree}/latest/logs/errors"
   if [ -d "$err_dir" ]; then
+    esc=$(printf '\033')
     for err_log in "$err_dir"/*.log; do
       [ -f "$err_log" ] || continue
       echo "::warning::Errors from $(basename -- "$err_log")"
-      grep -n -E '(error(\[E[0-9]+\])?:|ERROR:|FAILED:|fatal error:|ld(\.lld)?: error:|Assertion .* failed|Killed|No space left|Cannot allocate|could not compile|panicked at)' "$err_log" | tail -n 80 || true
-      echo "::warning::Tail of $(basename -- "$err_log") (excluding cargo:rerun-if-changed)"
-      grep -v 'cargo:rerun-if-changed=' "$err_log" | tail -n 200 || true
+      sed "s/${esc}\\[[0-9;]*[A-Za-z]//g" "$err_log" | \
+        grep -n -C 4 -E '(^(error(\[E[0-9]+\])?:|ERROR:|FAILED:|Caused by:|fatal error:|ld(\.lld)?: error:|Assertion .* failed|Killed|No space left|Cannot allocate|could not compile|panicked at)|signal: [0-9]+|SIGKILL|Out of memory)' | \
+        tail -n 120 || true
+      echo "::warning::Tail of $(basename -- "$err_log") (excluding cargo:rerun-if-changed & jemalloc THP)"
+      sed "s/${esc}\\[[0-9;]*[A-Za-z]//g" "$err_log" | \
+        grep -v -E 'cargo:rerun-if-changed=|<jemalloc>: No THP support' | \
+        tail -n 200 || true
     done
   fi
 fi
