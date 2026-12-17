@@ -1,7 +1,7 @@
 name: Set up poudriere builder
 
-# Manual only. Creates the poudriere jails (built from src) and base ports trees on the FreeBSD
-# builder (e.g. the QEMU VM from the local github-runner setup). Idempotent; first run takes long.
+# Manual only. Smoke-tests creating the poudriere jail and base ports tree for
+# the selected target inside a GitHub-hosted FreeBSD VM.
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +10,15 @@ on:
         required: true
         default: "main"
         type: string
+      target:
+        description: "Target to bootstrap (or 'all')"
+        required: true
+        default: "releng-15.2"
+        type: choice
+        options:
+          - releng-15.2
+          - releng-15.1
+          - all
 
 permissions:
   contents: read
@@ -20,9 +29,9 @@ concurrency:
 
 jobs:
   setup:
-    runs-on: [self-hosted, freebsd, poudriere]
+    runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
-    timeout-minutes: 720
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,5 +43,28 @@ jobs:
           token: ${{ secrets.PORTS_REPO_TOKEN }}
           path: ports
           persist-credentials: false
-      - name: Create jails and ports trees
-        run: PORTS_DIR="$GITHUB_WORKSPACE/ports" sh scripts/setup-builder.sh
+      - name: Free disk space on host runner
+        run: bash scripts/free-runner-disk.sh
+      - name: Create jails and ports trees in FreeBSD VM
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+        env:
+          REQ_TARGET: ${{ inputs.target }}
+        with:
+          release: "15.2-zfs"
+          mem: "8192"
+          envs: "REQ_TARGET"
+          sync: rsync
+          copyback: false
+          prepare: |
+            pkg install -y poudriere git-lite jq sqlite3 ccache-static
+          run: |
+            export PORTS_DIR="$GITHUB_WORKSPACE/ports"
+            if [ "$REQ_TARGET" = all ]; then
+              sh scripts/setup-builder.sh
+            else
+              sh scripts/setup-builder.sh "$REQ_TARGET"
+            fi
+            poudriere jail -l
+            poudriere ports -l
+            zpool list
+            df -h

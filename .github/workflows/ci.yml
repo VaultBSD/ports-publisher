@@ -1,22 +1,28 @@
 name: CI
 
-# Manual only (see publish.yml). Re-enable push/pull_request triggers once the
-# poudriere pipeline has been validated.
 on:
   workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   shell-syntax:
-    runs-on: [self-hosted, linux, podman]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check shell script syntax
+      - name: Check shell script syntax and lint
         run: |
+          set -eu
           for f in scripts/*.sh; do bash -n "$f"; done
-          for f in scripts/lib.sh scripts/setup-builder.sh scripts/build-target.sh; do sh -n "$f"; done
+          for f in scripts/lib.sh scripts/setup-builder.sh scripts/build-target.sh scripts/makesum-port.sh; do sh -n "$f"; done
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S warning -s sh -e SC1091,SC2034 scripts/lib.sh scripts/setup-builder.sh scripts/build-target.sh scripts/makesum-port.sh
+            shellcheck -S warning scripts/publish-r2.sh scripts/free-runner-disk.sh
+          fi

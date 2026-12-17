@@ -8,12 +8,13 @@ Cloudflare R2, which serves `https://ports.vaultbsd.org/`.
 VaultBSD/ports  (port files, poudriere/targets.conf, poudriere/pkglist)
       │  checkout (ports_ref)
       ▼
-this repo, workflow_dispatch on the FreeBSD builder  [self-hosted, freebsd, poudriere]
-  scripts/build-target.sh <target>
+this repo, workflow_dispatch on GitHub-hosted ubuntu-latest + vmactions/freebsd-vm (15.2-zfs)
+  seed/<target>/All <- aws s3 sync existing packages from R2 (unless purge=true)
+  scripts/build-target.sh <target>  (inside FreeBSD 15.2 ZFS VM)
     ├─ poudriere bulk -j <jail> -p base_<branch> -O vaultbsd_overlay -b <pkg-branch> -f pkglist
     ├─ keep only VaultBSD origins from All/ (deps come from the official FreeBSD repo)
     └─ pkg repo work/<target>/repo mldsa:<PKG_SIGNING_KEY>
-  scripts/publish-r2.sh <target>
+  scripts/publish-r2.sh <target>    (on ubuntu-latest host)
     └─ verify ML-DSA header, sync All/, catalogue (meta.conf last), prune -> s3://vaultbsd/ports/<target>/amd64/
 ```
 
@@ -41,20 +42,30 @@ Jails are built from `src.git` so `USES=kmod` ports find a matching `/usr/src`.
 Only origins listed in `poudriere/pkglist` are published (overlay packages);
 their dependencies come from the official FreeBSD repository.
 
-## Builder host setup (one time)
+## GitHub-hosted runner architecture
+
+All workflows run on GitHub-hosted `ubuntu-latest` shared runners; FreeBSD tasks
+(`publish.yml`, `makesum.yml`, `setup-builder.yml`, and the FreeBSD leg of
+`runner-check.yml`) boot an ephemeral FreeBSD `15.2-zfs` QEMU/KVM VM via
+`vmactions/freebsd-vm`.
+
+- Before each FreeBSD VM run, `scripts/build-target.sh` (with `AUTO_SETUP_BUILDER=1`)
+  creates the target poudriere jail from official FreeBSD release sets + `src.txz`
+  (or `git+https` for non-release branches) and a shallow base ports tree aligned
+  to `pkg.FreeBSD.org` (`ALIGN_BASE_TREE=1`).
+- `publish.yml` seeds `$POUDRIERE_DATA/packages/<jail>-<tree>/All/` from R2
+  before starting `poudriere bulk` (unless `purge=true`), so unchanged ports are
+  verified incrementally rather than rebuilt cold within the 6-hour GitHub job
+  limit.
+- `scripts/free-runner-disk.sh` reclaims ~25–35 GB on `ubuntu-latest` before VM boot.
+
+## Local builder host setup (optional standalone FreeBSD host)
 
 1. FreeBSD `amd64` with host kernel `>=` newest target jail (i.e., `16.0-CURRENT` `GENERIC-NODEBUG` when building `current-16`), `pkg >= 2.9`, `poudriere` (or `poudriere-devel`), `git`,
    `bash`, `py312-awscli` (or any `aws` CLI) and ZFS or UFS configured in
    `/usr/local/etc/poudriere.conf` (`FREEBSD_HOST`, `ZPOOL`/`NO_ZFS`, `PKG_REPO_FROM_HOST=no`, ...).
-2. Install and register a GitHub Actions runner with labels `self-hosted,freebsd,poudriere`
-   (unprivileged user; allow it to run `poudriere` via `doas`/`sudo` or run the runner as root
-   on a dedicated, isolated host).
-3. Create jails and base ports trees: run the **Set up poudriere builder** workflow (or, on the host,
-   `PORTS_DIR=/path/to/VaultBSD/ports sh scripts/setup-builder.sh`).
-
-No FreeBSD machine? The local `github-runner` setup (`~/Dev/skynet/github-runner`, profile `freebsd`)
-runs a FreeBSD VM under QEMU/KVM (upgraded to `16.0-CURRENT` `pkgbase` via `FreeBSD:16:amd64/base_latest` with `FreeBSD-kernel-generic-nodebug`) with poudriere and a FreeBSD runner (`github-act-runner`) carrying
-exactly these labels. The runner service runs as root inside the VM.
+2. Create jails and base ports trees locally:
+   `PORTS_DIR=/path/to/VaultBSD/ports sh scripts/setup-builder.sh`.
 
 ### Local build caches
 

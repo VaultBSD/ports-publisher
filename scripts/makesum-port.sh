@@ -1,5 +1,5 @@
 #!/bin/sh
-# Refresh distinfo for a single VaultBSD/ports origin on the FreeBSD builder.
+# Refresh distinfo for a single VaultBSD/ports origin on FreeBSD.
 # Useful for ports with FreeBSD-generated prefetch distfiles (e.g. editors/vscode
 # node-modules.tar.gz via USES=npm:pnpm) so distinfo stays 100% reproducible.
 #
@@ -14,12 +14,15 @@ target=${2:-releng-15.2}
 [ "$(uname -s)" = FreeBSD ] || die "must run on FreeBSD"
 
 jail=$(target_jail "$target")
+src=$(target_src_branch "$target")
 pb=$(target_ports_branch "$target")
 tree=$(ports_tree_name "$pb")
 fetch_branch=$(pkg_fetch_branch "$target")
 align_base_tree=${ALIGN_BASE_TREE:-${ALIGN_PORTS_TO_PKG_REPO:-1}}
 
-align_base_tree_to_pkg_repo "$jail" "$tree" "$fetch_branch"
+ensure_poudriere_host_conf
+ensure_ports_tree "$tree" "$pb"
+align_base_tree_to_pkg_repo "$jail" "$tree" "$fetch_branch" "$src"
 base_ports_dir=$(resolve_base_ports_dir "$tree")
 distfiles_cache=$(resolve_distfiles_cache)
 
