@@ -21,6 +21,8 @@ require_ports_dir() {
 
 POUDRIERE_DATA=${POUDRIERE_DATA:-/usr/local/poudriere/data}
 export POUDRIERE_DATA
+POUDRIERE_BASEFS=${POUDRIERE_BASEFS:-/usr/local/poudriere}
+export POUDRIERE_BASEFS
 
 OVERLAY_NAME=vaultbsd_overlay
 
@@ -65,6 +67,9 @@ print_pkglist() {
   ' "$PORTS_DIR/poudriere/pkglist"
 }
 
+have_jail() { poudriere jail -l -q </dev/null 2>/dev/null | awk '{print $1}' | grep -qx "$1"; }
+have_tree() { poudriere ports -l -q </dev/null 2>/dev/null | awk '{print $1}' | grep -qx "$1"; }
+
 validate_poudriere_conf() {
   if [ -f /usr/local/etc/poudriere.conf ]; then
     sh -e -c '. /usr/local/etc/poudriere.conf' || die "invalid /usr/local/etc/poudriere.conf"
@@ -74,9 +79,35 @@ validate_poudriere_conf() {
   fi
 }
 
+ensure_poudriere_host_conf() {
+  [ -f /usr/local/etc/poudriere.conf ] && return 0
+  install -d -m 0755 /usr/local/etc /usr/local/etc/poudriere.d /var/cache/distfiles /var/cache/ccache "$POUDRIERE_BASEFS"
+  zpool_name=""
+  if command -v zpool >/dev/null 2>&1; then
+    zpool_name=$(zpool list -H -o name 2>/dev/null | head -n 1 || true)
+  fi
+  {
+    if [ -n "$zpool_name" ]; then
+      echo "ZPOOL=$zpool_name"
+      echo "ZROOTFS=/poudriere"
+    else
+      echo "NO_ZFS=yes"
+    fi
+    cat <<EOF
+FREEBSD_HOST=https://download.freebsd.org
+RESOLV_CONF=/etc/resolv.conf
+BASEFS=$POUDRIERE_BASEFS
+DISTFILES_CACHE=/var/cache/distfiles
+USE_PORTLINT=no
+NOLINUX=no
+EOF
+  } > /usr/local/etc/poudriere.conf
+  validate_poudriere_conf
+}
+
 sync_poudriere_config() {
   jail=${1:?Usage: sync_poudriere_config <jail>}
-  install -d -m 0755 /usr/local/etc/poudriere.d /var/cache/distfiles /var/cache/ccache /usr/local/poudriere/data/cache/tmp
+  install -d -m 0755 /usr/local/etc/poudriere.d /var/cache/distfiles /var/cache/ccache "$POUDRIERE_DATA/cache/tmp"
   if [ ! -f /var/cache/ccache/ccache.conf ]; then
     cat > /var/cache/ccache/ccache.conf <<'CC'
 # 100G: the four target jails (15.1/15.2/stable-15/current-16) share this
@@ -88,11 +119,71 @@ CC
   fi
   if [ -f "$PORTS_DIR/poudriere/poudriere.conf" ]; then
     install -m 0644 "$PORTS_DIR/poudriere/poudriere.conf" /usr/local/etc/poudriere.d/poudriere.conf
+    if [ "${GITHUB_ACTIONS:-false}" = "true" ] && command -v sysctl >/dev/null 2>&1; then
+      physmem=$(sysctl -n hw.physmem 2>/dev/null || echo 0)
+      if [ "$physmem" -gt 0 ] 2>/dev/null && [ "$physmem" -le 15032385536 ]; then
+        cat >> /usr/local/etc/poudriere.d/poudriere.conf <<'VMCONF'
+# Tuned for GitHub-hosted VM (<= 14 GiB RAM) to avoid tmpfs OOM.
+PARALLEL_JOBS=2
+PREPARE_PARALLEL_JOBS=2
+TMPFS_LIMIT=4
+VMCONF
+      fi
+    fi
   fi
   if [ -f "$PORTS_DIR/poudriere/make.conf" ]; then
     install -m 0644 "$PORTS_DIR/poudriere/make.conf" "/usr/local/etc/poudriere.d/${jail}-make.conf"
   fi
   validate_poudriere_conf
+}
+
+ensure_ports_tree() {
+  tree=${1:?Usage: ensure_ports_tree <tree> <ports_branch>}
+  pb=${2:?}
+  if have_tree "$tree"; then
+    log "ports tree $tree already exists"
+    return 0
+  fi
+  ports_dir="$POUDRIERE_BASEFS/ports/$tree"
+  if [ "${SHALLOW_PORTS_CLONE:-1}" = "1" ]; then
+    log "cloning shallow ports tree $tree (git branch $pb)"
+    rm -rf -- "$ports_dir"
+    mkdir -p "$(dirname -- "$ports_dir")"
+    git clone --depth=1 --branch "$pb" https://git.freebsd.org/ports.git "$ports_dir" </dev/null
+    poudriere ports -c -p "$tree" -m null -M "$ports_dir" </dev/null
+  else
+    log "creating ports tree $tree (git ports branch $pb)"
+    poudriere ports -c -p "$tree" -m git+https -B "$pb" </dev/null
+  fi
+}
+
+ensure_target_jail() {
+  jail=${1:?Usage: ensure_target_jail <jail> <src_branch>}
+  src=${2:?}
+  if have_jail "$jail"; then
+    log "jail $jail already exists"
+    return 0
+  fi
+
+  case "$src" in
+    releng/*)
+      rel="${src#releng/}-RELEASE"
+      url="https://download.freebsd.org/releases/amd64/${rel}"
+      log "creating binary jail $jail from $url"
+      poudriere jail -c -j "$jail" -v "$rel" -a amd64 -m "url=${url}" </dev/null
+      jail_mnt=$(poudriere jail -l -q </dev/null 2>/dev/null | awk -v j="$jail" '$1 == j { print $NF; exit }' || true)
+      [ -n "$jail_mnt" ] && [ -d "$jail_mnt" ] || jail_mnt="$POUDRIERE_BASEFS/jails/$jail"
+      if [ ! -f "$jail_mnt/usr/src/sys/sys/param.h" ]; then
+        log "extracting src.txz into $jail_mnt for USES=kmod ports"
+        curl -fsSL "${url}/src.txz" | tar --unlink -xJpf - -C "$jail_mnt"
+        [ -f "$jail_mnt/usr/src/sys/sys/param.h" ] || die "src.txz extraction did not populate $jail_mnt/usr/src"
+      fi
+      ;;
+    *)
+      log "creating jail $jail from src branch $src (this builds world, takes a while)"
+      poudriere jail -c -j "$jail" -v "$src" -a amd64 -m git+https </dev/null
+      ;;
+  esac
 }
 
 resolve_base_ports_dir() {
@@ -113,9 +204,10 @@ resolve_distfiles_cache() {
 }
 
 align_base_tree_to_pkg_repo() {
-  jail=${1:?Usage: align_base_tree_to_pkg_repo <jail> <tree> <fetch_branch>}
+  jail=${1:?Usage: align_base_tree_to_pkg_repo <jail> <tree> <fetch_branch> [src_branch]}
   tree=${2:?}
   fetch_branch=${3:?}
+  fallback_src=${4:-}
   [ "${align_base_tree:-1}" = 1 ] || return 0
   base_ports_dir=$(resolve_base_ports_dir "$tree")
   if [ ! -d "$base_ports_dir/.git" ]; then
@@ -124,6 +216,15 @@ align_base_tree_to_pkg_repo() {
   fi
 
   abi_major=$(poudriere jail -l -q </dev/null 2>/dev/null | awk -v j="$jail" '$1 == j { split($2, v, "."); print v[1]; exit }' || true)
+  case "$abi_major" in
+    ''|*[!0-9]*)
+      case "$fallback_src" in
+        releng/*) abi_major=${fallback_src#releng/}; abi_major=${abi_major%%.*} ;;
+        stable/*) abi_major=${fallback_src#stable/}; abi_major=${abi_major%%.*} ;;
+        main)     abi_major=16 ;;
+      esac
+      ;;
+  esac
   case "$abi_major" in
     ''|*[!0-9]*)
       log "WARNING: could not determine ABI major version for jail '$jail'; skipping pkg-repo alignment"
@@ -280,8 +381,13 @@ EOF
     if [ -z "$source_kind" ]; then
       for ms in $master_sites; do
         case "$ms" in
-          *:*) ms_url=${ms%:*}; ms_group=${ms##*:} ;;
-          *)   ms_url=$ms; ms_group= ;;
+          *://*:*)
+            case "${ms##*:}" in
+              */*|'') ms_url=$ms; ms_group= ;;
+              *)      ms_url=${ms%:*}; ms_group=${ms##*:} ;;
+            esac
+            ;;
+          *) ms_url=$ms; ms_group= ;;
         esac
         if [ "$df_group" != "$ms_group" ]; then
           continue

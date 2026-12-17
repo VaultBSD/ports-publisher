@@ -1,8 +1,8 @@
 name: Generate port distinfo on FreeBSD
 
 # Manual only. Computes exact FreeBSD distinfo (including USES=npm:pnpm
-# node-modules archives) on the FreeBSD builder and uploads distinfo as an
-# artifact so VaultBSD/ports bumps stay 100% autonomous.
+# node-modules archives) inside a FreeBSD VM on GitHub-hosted ubuntu-latest and
+# prints distinfo directly to the job log.
 on:
   workflow_dispatch:
     inputs:
@@ -36,7 +36,7 @@ concurrency:
 jobs:
   makesum:
     name: makesum ${{ inputs.origin }} (${{ inputs.target }}) @ ${{ inputs.ports_ref }}
-    runs-on: [self-hosted, freebsd, poudriere]
+    runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     timeout-minutes: 120
     steps:
@@ -53,26 +53,31 @@ jobs:
           path: ports
           persist-credentials: false
 
-      - name: Run makesum on FreeBSD
+      - name: Free disk space on host runner
+        run: bash scripts/free-runner-disk.sh
+
+      - name: Run makesum on FreeBSD VM
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         env:
           PORTS_REPO_TOKEN: ${{ secrets.PORTS_REPO_TOKEN }}
           REQ_ORIGIN: ${{ inputs.origin }}
           REQ_TARGET: ${{ inputs.target }}
-        run: |
-          set -eu
-          export PORTS_DIR="$GITHUB_WORKSPACE/ports"
-          chmod +x scripts/makesum-port.sh
-          sh scripts/makesum-port.sh "$REQ_ORIGIN" "$REQ_TARGET"
-
-      - name: Emit generated distinfo
-        env:
-          REQ_ORIGIN: ${{ inputs.origin }}
-        run: |
-          set -eu
-          echo "=== DISTINFO_BEGIN ==="
-          cat "$GITHUB_WORKSPACE/ports/$REQ_ORIGIN/distinfo"
-          echo "=== DISTINFO_END ==="
-          echo "=== DISTINFO_B64_BEGIN ==="
-          openssl base64 -A -in "$GITHUB_WORKSPACE/ports/$REQ_ORIGIN/distinfo"
-          echo ""
-          echo "=== DISTINFO_B64_END ==="
+        with:
+          release: "15.2-zfs"
+          mem: "10240"
+          envs: "PORTS_REPO_TOKEN REQ_ORIGIN REQ_TARGET"
+          sync: rsync
+          copyback: false
+          prepare: |
+            pkg install -y poudriere git-lite jq sqlite3
+          run: |
+            export PORTS_DIR="$GITHUB_WORKSPACE/ports"
+            chmod +x scripts/makesum-port.sh
+            sh scripts/makesum-port.sh "$REQ_ORIGIN" "$REQ_TARGET"
+            echo "=== DISTINFO_BEGIN ==="
+            cat "$GITHUB_WORKSPACE/ports/$REQ_ORIGIN/distinfo"
+            echo "=== DISTINFO_END ==="
+            echo "=== DISTINFO_B64_BEGIN ==="
+            openssl base64 -A -in "$GITHUB_WORKSPACE/ports/$REQ_ORIGIN/distinfo"
+            echo ""
+            echo "=== DISTINFO_B64_END ==="

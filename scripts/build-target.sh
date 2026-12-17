@@ -7,7 +7,9 @@
 # Environment:
 #   PORTS_DIR            checkout of VaultBSD/ports (required)
 #   PKG_SIGNING_KEY_FILE ML-DSA-87 private key (PEM) used by `pkg repo` (required)
-#   REFRESH_JAILS=1      update the base ports tree and the jail (src rebuild) first
+#   AUTO_SETUP_BUILDER=1 create host conf, base ports tree and target jail if missing
+#   SEED_DIR             optional directory of pre-built *.pkg files (e.g. synced from R2)
+#   REFRESH_JAILS=1      update the base ports tree and the jail first
 #   ALIGN_BASE_TREE=1    align base ports tree git HEAD to pkg.FreeBSD.org packagesite (default 1; also honors ALIGN_PORTS_TO_PKG_REPO)
 #   ALLOW_PARTIAL=1      do not fail if some listed ports failed / are missing
 #   HEARTBEAT_SECONDS    progress heartbeat interval during bulk (default 300; 0 disables)
@@ -25,6 +27,7 @@ target=${1:?Usage: build-target.sh <target>}
 [ "$(uname -s)" = FreeBSD ] || die "must run on FreeBSD"
 
 jail=$(target_jail "$target")
+src=$(target_src_branch "$target")
 pb=$(target_ports_branch "$target")
 tree=$(ports_tree_name "$pb")
 fetch_branch=$(pkg_fetch_branch "$target")
@@ -35,6 +38,12 @@ rm -rf -- "$work"
 mkdir -p "$repo/All"
 
 align_base_tree=${ALIGN_BASE_TREE:-${ALIGN_PORTS_TO_PKG_REPO:-1}}
+
+if [ "${AUTO_SETUP_BUILDER:-0}" = 1 ]; then
+  ensure_poudriere_host_conf
+  ensure_ports_tree "$tree" "$pb"
+  ensure_target_jail "$jail" "$src"
+fi
 
 sync_poudriere_config "$jail"
 
@@ -49,7 +58,7 @@ if [ "${REFRESH_JAILS:-0}" = 1 ]; then
 fi
 
 # --- shared path resolvers & binary-repo base-tree alignment ------------------
-align_base_tree_to_pkg_repo "$jail" "$tree" "$fetch_branch"
+align_base_tree_to_pkg_repo "$jail" "$tree" "$fetch_branch" "$src"
 
 # --- overlay: this ports checkout layered on top of the base tree -----------
 if poudriere ports -l -q </dev/null 2>/dev/null | awk '{print $1}' | grep -qx "$OVERLAY_NAME"; then
@@ -61,6 +70,19 @@ poudriere ports -c -p "$OVERLAY_NAME" -m null -M "$PORTS_DIR" </dev/null
 list="$work/pkglist"
 print_pkglist "$target" > "$list"
 [ -s "$list" ] || die "no ports configured for target $target"
+
+# --- seed existing packages (e.g. from R2) into poudriere incremental cache ---
+pkgdir="$POUDRIERE_DATA/packages/${jail}-${tree}"
+if [ -n "${SEED_DIR:-}" ] && [ -d "$SEED_DIR" ]; then
+  mkdir -p "$pkgdir/All"
+  seeded=0
+  for spkg in "$SEED_DIR"/*.pkg; do
+    [ -e "$spkg" ] || continue
+    mv -f -- "$spkg" "$pkgdir/All/"
+    seeded=$((seeded + 1))
+  done
+  log "seeded $seeded existing packages from $SEED_DIR into $pkgdir/All"
+fi
 
 # --- pre-fetch VaultBSD GitHub distfiles (private repos need PORTS_REPO_TOKEN)
 prefetch_vaultbsd_distfiles() {
@@ -91,7 +113,7 @@ fi
 
 # Drop any leftover uncommitted .building state from a previously cancelled/crashed
 # run so stale packages cannot poison -b dependency checks while keeping committed All/.
-rm -rf -- "$POUDRIERE_DATA/packages/${jail}-${tree}/.building"
+rm -rf -- "$pkgdir/.building"
 
 if sh -e -c '
   [ -f /usr/local/etc/poudriere.conf ] && . /usr/local/etc/poudriere.conf
@@ -104,22 +126,12 @@ fi
 build_start=$(date +%s)
 rc=0
 
-# --- progress heartbeat --------------------------------------------------------
-# poudriere only prints a line when a port starts or finishes; a single long
-# port (devel/electron43 compiles Chromium from source, ~7h cold) is silent for
-# hours and looks like a stuck CI job. While bulk runs, emit a status line every
-# HEARTBEAT_SECONDS (default 300; 0 disables) with elapsed time, active build
-# processes, load, ccache counters and a tail of the most recently updated
-# poudriere log file (poudriere writes per-port build logs live under
-# logs/bulk/<jail>-<tree>/latest/), so the CI log shows real progress.
 HEARTBEAT_SECONDS=${HEARTBEAT_SECONDS:-300}
 
 hb_emit() {
   hb_now=$(date +%s)
   hb_elapsed=$((hb_now - build_start))
   hb_hms=$(printf '%02d:%02d:%02d' $((hb_elapsed / 3600)) $((hb_elapsed % 3600 / 60)) $((hb_elapsed % 60)))
-  # bracketed first letters so the grep never matches its own command line;
-  # pgrep(1) on FreeBSD has no -c and matches less precisely than this
   # shellcheck disable=SC2009
   hb_procs=$(ps -axo command= | grep -Ec '([c]c1plus|[c]lang[0-9.]*|[n]inja|[l]d\.bfd|[r]ustc|[c]argo|[n]ode|[p]npm|[y]arn)' || true)
   hb_top=$(ps -axo pcpu=,etime=,command= | sort -rn | head -3 | cut -c1-150 | tr '\n' ';' | sed 's/;$//')
@@ -191,7 +203,6 @@ if command -v ccache >/dev/null 2>&1 && [ -d /var/cache/ccache ]; then
 fi
 
 # --- collect VaultBSD packages only (everything else comes from FreeBSD) ----
-pkgdir="$POUDRIERE_DATA/packages/${jail}-${tree}"
 [ -d "$pkgdir/All" ] || die "poudriere package dir not found: $pkgdir/All"
 
 sed 's/@.*//' "$list" | sort -u > "$work/expected.origins"
@@ -216,7 +227,7 @@ if [ "$rc" -ne 0 ] || [ -n "$missing" ]; then
   fi
 fi
 
-npkgs=$(ls "$repo/All" | wc -l | tr -d ' ')
+npkgs=$(find "$repo/All" -maxdepth 1 -type f | wc -l | tr -d ' ')
 [ "$npkgs" -gt 0 ] || die "no VaultBSD packages were built for $target"
 
 # --- sign the catalogue --------------------------------------------------------
@@ -227,18 +238,20 @@ for required in meta.conf data.pkg packagesite.pkg; do
   [ -f "$repo/$required" ] || die "missing $repo/$required after pkg repo"
 done
 
-if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  {
-    echo "### Target \`$target/amd64\` ($npkgs packages, ${build_elapsed}s)"
-    ls "$repo/All" | sed 's/^/- `/; s/$/`/'
-    if [ -n "$ccache_summary" ]; then
-      echo ""
-      echo "<details><summary>ccache stats</summary>"
-      echo ""
-      echo '```text'
-      printf '%s\n' "$ccache_summary"
-      echo '```'
-      echo "</details>"
-    fi
-  } >> "$GITHUB_STEP_SUMMARY"
+{
+  echo "### Target \`$target/amd64\` ($npkgs packages, ${build_elapsed}s)"
+  find "$repo/All" -maxdepth 1 -type f -exec basename {} \; | sort | sed 's/^/- `/; s/$/`/'
+  if [ -n "$ccache_summary" ]; then
+    echo ""
+    echo "<details><summary>ccache stats</summary>"
+    echo ""
+    echo '```text'
+    printf '%s\n' "$ccache_summary"
+    echo '```'
+    echo "</details>"
+  fi
+} > "$work/SUMMARY.md"
+
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -w "$(dirname -- "$GITHUB_STEP_SUMMARY")" ]; then
+  cat "$work/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
 fi
