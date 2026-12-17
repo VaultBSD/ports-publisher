@@ -80,7 +80,10 @@ validate_poudriere_conf() {
 }
 
 ensure_poudriere_host_conf() {
-  [ -f /usr/local/etc/poudriere.conf ] && return 0
+  if [ -f /usr/local/etc/poudriere.conf ] && \
+     sh -e -c '. /usr/local/etc/poudriere.conf && { [ -n "${ZPOOL:-}" ] || [ "${NO_ZFS:-}" = "yes" ]; }' >/dev/null 2>&1; then
+    return 0
+  fi
   install -d -m 0755 /usr/local/etc /usr/local/etc/poudriere.d /var/cache/distfiles /var/cache/ccache "$POUDRIERE_BASEFS"
   zpool_name=""
   if command -v zpool >/dev/null 2>&1; then
@@ -99,7 +102,6 @@ RESOLV_CONF=/etc/resolv.conf
 BASEFS=$POUDRIERE_BASEFS
 DISTFILES_CACHE=/var/cache/distfiles
 USE_PORTLINT=no
-NOLINUX=no
 EOF
   } > /usr/local/etc/poudriere.conf
   validate_poudriere_conf

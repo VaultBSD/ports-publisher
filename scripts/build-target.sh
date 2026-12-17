@@ -252,6 +252,6 @@ done
   fi
 } > "$work/SUMMARY.md"
 
-if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -w "$(dirname -- "$GITHUB_STEP_SUMMARY")" ]; then
+if [ "${AUTO_SETUP_BUILDER:-0}" != 1 ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -w "$(dirname -- "$GITHUB_STEP_SUMMARY")" ]; then
   cat "$work/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
 fi
