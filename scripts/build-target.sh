@@ -49,6 +49,9 @@ print_pkglist "$TARGET" "$PORTS_DIR" > "$list"
 pkgdir="${POUDRIERE_DATA}/packages/${mastername}"
 target_pkg_dir="$(target_packages_dir "$TARGET")"
 ensure_target_cache_dirs "$TARGET"
+if [ -L "${pkgdir}/All" ] && [ ! -e "${pkgdir}/All" ]; then
+  rm -f -- "${pkgdir}/All"
+fi
 mkdir -p "${pkgdir}/All"
 
 if [ -n "${SEED_DIR:-}" ] && [ -d "$SEED_DIR" ]; then
