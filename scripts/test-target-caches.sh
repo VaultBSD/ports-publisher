@@ -11,6 +11,7 @@ export CI_CACHE_ROOT="${TMP_ROOT}/ci"
 export POUDRIERE_D="${TMP_ROOT}/poudriere.d"
 export POUDRIERE_CONF="${TMP_ROOT}/poudriere.conf"
 export POUDRIERE_DATA="${TMP_ROOT}/poudriere-data"
+export LOCAL_CCACHE_ROOT="${TMP_ROOT}/local-ccache"
 printf 'ZPOOL=zroot\n' > "$POUDRIERE_CONF"
 
 if [ -z "${PORTS_DIR:-}" ]; then
@@ -45,6 +46,7 @@ for t in $targets; do
   setname="$(target_set_name "$t")"
   master="$(target_mastername "$t" "$PORTS_DIR")"
   ccache="$(target_ccache_dir "$t")"
+  local_ccache="$(target_local_ccache_dir "$t")"
   pkgs="$(target_packages_dir "$t")"
   r2="$(target_r2_prefix "$t" "$PORTS_DIR")"
   kind="$(target_kind "$t" "$PORTS_DIR")"
@@ -64,12 +66,14 @@ for t in $targets; do
   sync_poudriere_config "$t" "$PORTS_DIR"
   [ -d "$ccache" ] || die "Missing ccache dir: $ccache"
   [ -f "${ccache}/ccache.conf" ] || die "Missing ccache.conf: ${ccache}/ccache.conf"
+  [ -d "$local_ccache" ] || die "Missing local ccache dir: $local_ccache"
+  [ -f "${local_ccache}/ccache.conf" ] || die "Missing local ccache.conf: ${local_ccache}/ccache.conf"
   [ -d "${pkgs}/All" ] || die "Missing packages/All dir: ${pkgs}/All"
   [ -d "$(target_packagesite_dir "$t")" ] || die "Missing packagesite dir for $t"
 
   conf_file="${POUDRIERE_D}/${setname}-poudriere.conf"
   [ -f "$conf_file" ] || die "Missing ${conf_file}"
-  grep -qx "CCACHE_DIR=${ccache}" "$conf_file" || die "Missing CCACHE_DIR in ${conf_file}"
+  grep -qx "CCACHE_DIR=${local_ccache}" "$conf_file" || die "Missing CCACHE_DIR in ${conf_file}"
 
   plist_count="$(print_pkglist "$t" "$PORTS_DIR" | wc -l | tr -d ' ')"
   if [ "$kind" = "kmods" ]; then

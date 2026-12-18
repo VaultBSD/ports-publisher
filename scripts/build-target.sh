@@ -84,7 +84,13 @@ if [ -n "${PORTS_REPO_TOKEN:-}" ]; then
   done < "$list"
 fi
 
-ccache_dir="$(target_ccache_dir "$TARGET")"
+host_ccache_dir="$(target_ccache_dir "$TARGET")"
+ccache_dir="$(target_local_ccache_dir "$TARGET")"
+mkdir -p "$host_ccache_dir" "$ccache_dir"
+if [ -n "$(ls -A "$host_ccache_dir" 2>/dev/null || true)" ]; then
+  log "Restoring ccache ${host_ccache_dir}/ -> ${ccache_dir}/"
+  rsync -a "${host_ccache_dir}/" "${ccache_dir}/"
+fi
 if command -v ccache >/dev/null 2>&1 && [ -d "$ccache_dir" ]; then
   log "ccache stats before build (${ccache_dir}):"
   CCACHE_DIR="$ccache_dir" ccache -s || true
@@ -161,6 +167,9 @@ fi
 build_end="$(date +%s)"
 build_elapsed=$((build_end - build_start))
 log "poudriere bulk exit code: $rc (${build_elapsed}s)"
+
+log "Persisting ccache ${ccache_dir}/ -> ${host_ccache_dir}/"
+rsync -a --delete "${ccache_dir}/" "${host_ccache_dir}/" || true
 
 if [ "$rc" -ne 0 ]; then
   err_dir="${POUDRIERE_DATA}/logs/bulk/${mastername}/latest/logs/errors"
