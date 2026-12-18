@@ -54,6 +54,7 @@ concurrency:
 jobs:
   build-and-publish:
     runs-on: [self-hosted, freebsd, amd64, poudriere]
+    timeout-minutes: 1440
     steps:
       - name: Checkout ports-publisher
         uses: actions/checkout@v4
@@ -141,4 +142,23 @@ jobs:
 
             sh publisher/scripts/build-target.sh "$t"
             bash publisher/scripts/publish-r2.sh "$t"
+            rm -rf -- "work/${t}"
+
+            if [ "$DRY_RUN" = "false" ]; then
+              r2_prefix="$(awk -v tgt="$t" '!/^[[:space:]]*(#|$)/ && $1 == tgt { print $7; exit }' "${PORTS_DIR}/poudriere/targets.conf")"
+              echo "=== Verifying R2 upload at s3://${R2_BUCKET}/${r2_prefix}/ ==="
+              AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+              AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+              AWS_DEFAULT_REGION="auto" \
+              aws s3 ls "s3://${R2_BUCKET}/${r2_prefix}/" \
+                --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+              r2_pkgs="$(AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+                AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+                AWS_DEFAULT_REGION="auto" \
+                aws s3 ls "s3://${R2_BUCKET}/${r2_prefix}/All/" \
+                  --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                | grep -c '\.pkg$' || true)"
+              echo "R2 ${r2_prefix}/All package count: ${r2_pkgs}"
+              [ "$r2_pkgs" -gt 0 ] || { echo "::error::No .pkg files found in s3://${R2_BUCKET}/${r2_prefix}/All/"; exit 1; }
+            fi
           done

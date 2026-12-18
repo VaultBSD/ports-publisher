@@ -202,18 +202,23 @@ fi
 
 [ -d "${pkgdir}/All" ] || die "poudriere package dir not found: ${pkgdir}/All"
 sed 's/@.*//' "$list" | sort -u > "${work}/expected.origins"
-: > "${work}/found.origins"
+sort -u "$list" > "${work}/expected.items"
+: > "${work}/found.items"
 for f in "${pkgdir}"/All/*.pkg; do
   [ -e "$f" ] || continue
   origin="$(pkg query -F "$f" '%o')"
   if grep -qx -- "$origin" "${work}/expected.origins"; then
     cp -pL -- "$f" "${repo}/All/"
-    echo "$origin" >> "${work}/found.origins"
+    echo "$origin" >> "${work}/found.items"
+    flv="$(pkg query -F "$f" '%At:%Av' | awk -F: '$1 == "flavor" { print $2; exit }')"
+    if [ -n "$flv" ]; then
+      echo "${origin}@${flv}" >> "${work}/found.items"
+    fi
   fi
 done
-sort -u "${work}/found.origins" -o "${work}/found.origins"
+sort -u "${work}/found.items" -o "${work}/found.items"
 
-missing="$(comm -23 "${work}/expected.origins" "${work}/found.origins" || true)"
+missing="$(comm -23 "${work}/expected.items" "${work}/found.items" || true)"
 if [ -n "$missing" ]; then
   echo "::warning::No package built for target ${TARGET}: $(echo "$missing" | tr '\n' ' ')"
 fi
@@ -232,8 +237,13 @@ for required in meta.conf data.pkg packagesite.pkg; do
   [ -f "${repo}/${required}" ] || die "missing ${repo}/${required} after pkg repo"
 done
 
-log "Syncing signed repository ${repo}/ -> ${target_pkg_dir}/"
-rsync -a --delete "${repo}/" "${target_pkg_dir}/"
+if [ -z "${PORT_FILTER:-}" ]; then
+  log "Syncing signed repository ${repo}/ -> ${target_pkg_dir}/"
+  rsync -a --delete "${repo}/" "${target_pkg_dir}/"
+else
+  log "PORT_FILTER set: copying filtered packages into ${target_pkg_dir}/All without deleting existing cache"
+  cp -p -- "${repo}/All/"*.pkg "${target_pkg_dir}/All/"
+fi
 
 {
   echo "### Target \`${TARGET}\` (${npkgs} packages, ${build_elapsed}s)"

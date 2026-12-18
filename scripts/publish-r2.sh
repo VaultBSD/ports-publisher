@@ -68,6 +68,10 @@ if [[ "${DRY_RUN:-true}" = "true" ]]; then
   exit 0
 fi
 
+if [[ -n "${PORT_FILTER:-}" ]]; then
+  die "Refusing to publish partial PORT_FILTER build to R2"
+fi
+
 : "${R2_BUCKET:?R2_BUCKET is not set}"
 : "${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is not set}"
 : "${R2_ACCESS_KEY_ID:?R2_ACCESS_KEY_ID is not set}"
