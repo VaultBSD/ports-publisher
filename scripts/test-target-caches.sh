@@ -10,6 +10,7 @@ trap 'rm -rf "$TMP_ROOT"' EXIT
 export CI_CACHE_ROOT="${TMP_ROOT}/ci"
 export POUDRIERE_D="${TMP_ROOT}/poudriere.d"
 export POUDRIERE_CONF="${TMP_ROOT}/poudriere.conf"
+export POUDRIERE_DATA="${TMP_ROOT}/poudriere-data"
 printf 'ZPOOL=zroot\n' > "$POUDRIERE_CONF"
 
 if [ -z "${PORTS_DIR:-}" ]; then
@@ -46,6 +47,7 @@ for t in $targets; do
   ccache="$(target_ccache_dir "$t")"
   pkgs="$(target_packages_dir "$t")"
   r2="$(target_r2_prefix "$t" "$PORTS_DIR")"
+  kind="$(target_kind "$t" "$PORTS_DIR")"
 
   assert_unique "$setname" "$seen_sets" "setname"
   assert_unique "$master" "$seen_masters" "mastername"
@@ -61,12 +63,20 @@ for t in $targets; do
 
   sync_poudriere_config "$t" "$PORTS_DIR"
   [ -d "$ccache" ] || die "Missing ccache dir: $ccache"
+  [ -f "${ccache}/ccache.conf" ] || die "Missing ccache.conf: ${ccache}/ccache.conf"
   [ -d "${pkgs}/All" ] || die "Missing packages/All dir: ${pkgs}/All"
   [ -d "$(target_packagesite_dir "$t")" ] || die "Missing packagesite dir for $t"
 
   conf_file="${POUDRIERE_D}/${setname}-poudriere.conf"
   [ -f "$conf_file" ] || die "Missing ${conf_file}"
   grep -qx "CCACHE_DIR=${ccache}" "$conf_file" || die "Missing CCACHE_DIR in ${conf_file}"
+
+  plist_count="$(print_pkglist "$t" "$PORTS_DIR" | wc -l | tr -d ' ')"
+  if [ "$kind" = "kmods" ]; then
+    [ "$plist_count" -eq 9 ] || die "Expected 9 kmod ports for ${t}, got ${plist_count}"
+  else
+    [ "$plist_count" -eq 36 ] || die "Expected 36 ports for ${t}, got ${plist_count}"
+  fi
 done
 
 spec_rel="$(resolve_freebsd_sets_spec "releng/15.2")"

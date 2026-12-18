@@ -39,6 +39,7 @@ jobs:
         with:
           repository: VaultBSD/ports
           ref: ${{ inputs.ports_ref }}
+          token: ${{ secrets.PORTS_REPO_TOKEN }}
           path: ports
 
       - name: Initialize poudriere jails, trees, and per-target cache dirs

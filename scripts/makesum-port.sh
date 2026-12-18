@@ -5,19 +5,40 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "${SCRIPT_DIR}/lib.sh"
 
-ORIGIN="${1:-${PORT_ORIGIN:-}}"
-[ -n "$ORIGIN" ] || die "Usage: $0 <category/port>"
+origin="${1:-${PORT_ORIGIN:-}}"
+target="${2:-ports-latest}"
+[ -n "$origin" ] || die "Usage: $0 <category/port> [target]"
 [ -n "${PORTS_DIR:-}" ] || die "PORTS_DIR must be set"
+[ "$(uname -s)" = "FreeBSD" ] || die "must run on FreeBSD"
 
-port_dir="${PORTS_DIR}/${ORIGIN}"
-[ -d "$port_dir" ] || die "Port directory not found: $port_dir"
-
-ports_branch="${PORTS_BRANCH:-main}"
+ports_branch="$(target_ports_branch "$target" "$PORTS_DIR")"
 ptname="$(ports_tree_name "$ports_branch")"
-ensure_ports_tree "$ports_branch" "$ptname"
-base_ports_dir="$(resolve_base_ports_dir "$ptname")"
 
-log "Running makesum for ${ORIGIN} (PORTSDIR=${base_ports_dir})"
-make -C "$port_dir" PORTSDIR="$base_ports_dir" BATCH=yes DISABLE_VULNERABILITIES=yes makesum
-[ -f "${port_dir}/distinfo" ] || die "distinfo was not generated for ${ORIGIN}"
-log "Updated ${port_dir}/distinfo"
+ensure_poudriere_host_conf
+ensure_ports_tree "$ports_branch" "$ptname"
+align_base_tree_to_pkg_repo "$target" "$PORTS_DIR"
+base_ports_dir="$(resolve_base_ports_dir "$ptname")"
+distfiles_cache="$(resolve_distfiles_cache)"
+
+for pkg_need in jq sqlite3; do
+  command -v "$pkg_need" >/dev/null 2>&1 || pkg install -y "$pkg_need"
+done
+
+prefetch_vaultbsd_distfiles_for_port "$origin" "$base_ports_dir" "$distfiles_cache" 1
+
+wrkprefix="$(mktemp -d "${TMPDIR:-/tmp}/makesum-wrk.XXXXXX")"
+trap 'rm -rf -- "$wrkprefix"' EXIT INT TERM HUP
+
+portdir="${PORTS_DIR}/${origin}"
+[ -d "$portdir" ] || die "port directory not found: $portdir"
+
+log "Running make makesum for ${origin} (target=${target}, tree=${ptname}, distdir=${distfiles_cache})"
+make -C "$portdir" \
+  PORTSDIR="$base_ports_dir" \
+  DISTDIR="$distfiles_cache" \
+  WRKDIRPREFIX="$wrkprefix" \
+  NO_DEPENDS=yes \
+  makesum
+
+[ -f "${portdir}/distinfo" ] || die "makesum did not produce ${portdir}/distinfo"
+log "Updated ${portdir}/distinfo ($(wc -l < "${portdir}/distinfo" | tr -d ' ') lines)"

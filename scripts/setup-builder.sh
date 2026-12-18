@@ -15,7 +15,14 @@ fi
 [ -n "${PORTS_DIR:-}" ] || PORTS_DIR="$(CDPATH='' cd -- "${SCRIPT_DIR}/../../ports" && pwd)"
 export PORTS_DIR
 
+[ "$(uname -s)" = "FreeBSD" ] || die "must run on FreeBSD"
+[ "$(id -u)" -eq 0 ] || die "must run as root"
+command -v poudriere >/dev/null 2>&1 || die "poudriere is not installed"
+
+pkg info -e ccache-static >/dev/null 2>&1 || pkg install -y ccache-static
 ensure_poudriere_host_conf
+sysrc linux_enable=YES >/dev/null || true
+service linux start >/dev/null 2>&1 || true
 
 if [ "$TARGET" = "all" ]; then
   targets="$(list_targets "$PORTS_DIR")"
@@ -33,15 +40,15 @@ for t in $targets; do
 
   log "=== Setting up target: ${t} (jail=${jail}, base=${base_branch}, tree=${ptname}) ==="
   sync_poudriere_config "$t" "$PORTS_DIR"
-  ensure_target_jail "$jail" "$base_branch"
   ensure_ports_tree "$ports_branch" "$ptname"
+  ensure_target_jail "$jail" "$base_branch"
 
   if [ "$UPDATE_EXISTING" = "1" ]; then
     case " $seen_trees " in
       *" $ptname "*) ;;
       *)
         log "Updating ports tree '${ptname}'"
-        poudriere ports -u -p "$ptname"
+        poudriere ports -u -p "$ptname" </dev/null
         seen_trees="${seen_trees} ${ptname}"
         ;;
     esac

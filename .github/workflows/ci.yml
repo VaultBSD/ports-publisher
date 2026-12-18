@@ -20,11 +20,13 @@ jobs:
         with:
           repository: VaultBSD/ports
           ref: main
+          token: ${{ secrets.PORTS_REPO_TOKEN }}
           path: ports
 
       - name: Syntax check & ShellCheck
         run: |
-          sh -n publisher/scripts/*.sh
+          sh -n publisher/scripts/lib.sh publisher/scripts/setup-builder.sh publisher/scripts/build-target.sh publisher/scripts/makesum-port.sh publisher/scripts/test-target-caches.sh
+          bash -n publisher/scripts/publish-r2.sh
           shellcheck -S warning publisher/scripts/*.sh
 
       - name: Target cache isolation unit tests

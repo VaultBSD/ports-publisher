@@ -39,6 +39,7 @@ jobs:
         env:
           PORTS_DIR: ${{ github.workspace }}/ports
           PORTS_BRANCH: ${{ inputs.ports_ref }}
+          PORTS_REPO_TOKEN: ${{ secrets.PORTS_REPO_TOKEN }}
         run: sh publisher/scripts/makesum-port.sh "${{ inputs.port_origin }}"
 
       - name: Commit and push distinfo

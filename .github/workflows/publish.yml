@@ -24,8 +24,23 @@ on:
         required: false
         default: ""
         type: string
+      refresh_jails:
+        description: Update base ports trees before building
+        required: false
+        default: false
+        type: boolean
+      allow_partial:
+        description: Publish even if some ports failed or are missing
+        required: false
+        default: false
+        type: boolean
       publish:
-        description: Upload built packages to Cloudflare R2 (false runs dry-run)
+        description: Upload built packages to Cloudflare R2 (false runs ML-DSA-87 verification dry-run)
+        required: false
+        default: false
+        type: boolean
+      purge:
+        description: Delete the target prefix in R2 before uploading
         required: false
         default: false
         type: boolean
@@ -50,17 +65,22 @@ jobs:
         with:
           repository: VaultBSD/ports
           ref: main
+          token: ${{ secrets.PORTS_REPO_TOKEN }}
           path: ports
 
       - name: Build and publish target(s)
         env:
           PORTS_DIR: ${{ github.workspace }}/ports
           PORT_FILTER: ${{ inputs.port_filter || '' }}
+          PORTS_REPO_TOKEN: ${{ secrets.PORTS_REPO_TOKEN }}
           PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_BUCKET: ${{ vars.R2_BUCKET || 'vaultbsd' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          REFRESH_JAILS: ${{ inputs.refresh_jails && '1' || '0' }}
+          ALLOW_PARTIAL: ${{ inputs.allow_partial && '1' || '0' }}
+          PURGE: ${{ inputs.purge && '1' || '0' }}
         run: |
           set -eu
           key_file=""
@@ -69,12 +89,11 @@ jobs:
           }
           trap cleanup EXIT
 
-          if [ -n "${PKG_SIGNING_KEY:-}" ]; then
-            key_file="$(mktemp)"
-            chmod 0600 "$key_file"
-            printf '%s\n' "$PKG_SIGNING_KEY" > "$key_file"
-            export PKG_SIGNING_KEY_FILE="$key_file"
-          fi
+          [ -n "${PKG_SIGNING_KEY:-}" ] || { echo "::error::Missing secret PKG_SIGNING_KEY"; exit 1; }
+          key_file="$(mktemp)"
+          chmod 0600 "$key_file"
+          printf '%s\n' "$PKG_SIGNING_KEY" > "$key_file"
+          export PKG_SIGNING_KEY_FILE="$key_file"
 
           requested="${{ inputs.target || 'all' }}"
           req_ref="${{ inputs.ports_ref || 'auto' }}"
@@ -100,6 +119,21 @@ jobs:
             git -C "$PORTS_DIR" fetch --depth=1 origin "$branch"
             git -C "$PORTS_DIR" checkout -f FETCH_HEAD
 
+            pkg_cache="/var/cache/ci/targets/${t}/packages/All"
+            if [ "$PURGE" != "1" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
+              if [ ! -d "$pkg_cache" ] || [ -z "$(find "$pkg_cache" -maxdepth 1 -name '*.pkg' 2>/dev/null | head -n 1)" ]; then
+                r2_prefix="$(awk -v tgt="$t" '!/^[[:space:]]*(#|$)/ && $1 == tgt { print $7; exit }' "${PORTS_DIR}/poudriere/targets.conf")"
+                mkdir -p "$pkg_cache"
+                echo "=== Seeding ${t} from s3://${R2_BUCKET}/${r2_prefix}/All ==="
+                AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+                AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+                AWS_DEFAULT_REGION="auto" \
+                aws s3 sync "s3://${R2_BUCKET}/${r2_prefix}/All" "$pkg_cache" \
+                  --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                  --only-show-errors || true
+              fi
+            fi
+
             sh publisher/scripts/build-target.sh "$t"
-            sh publisher/scripts/publish-r2.sh "$t"
+            bash publisher/scripts/publish-r2.sh "$t"
           done

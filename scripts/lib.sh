@@ -1,14 +1,13 @@
 #!/bin/sh
 # shellcheck shell=dash
-# Shared helpers for VaultBSD/ports-publisher scripts.
-# Intended to be sourced by setup-builder.sh, build-target.sh, publish-r2.sh, makesum-port.sh,
-# and test-target-caches.sh.
+# Shared helpers for VaultBSD/ports-publisher scripts (POSIX sh / FreeBSD sh / bash).
 
 POUDRIERE_D="${POUDRIERE_D:-/usr/local/etc/poudriere.d}"
 POUDRIERE_CONF="${POUDRIERE_CONF:-/usr/local/etc/poudriere.conf}"
 POUDRIERE_BASEFS="${POUDRIERE_BASEFS:-/usr/local/poudriere}"
 POUDRIERE_DATA="${POUDRIERE_DATA:-/usr/local/poudriere/data}"
 OVERLAY_NAME="${OVERLAY_NAME:-vaultbsd_overlay}"
+export POUDRIERE_D POUDRIERE_CONF POUDRIERE_BASEFS POUDRIERE_DATA OVERLAY_NAME
 
 log() {
   printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"
@@ -63,12 +62,12 @@ target_field() {
   read_target_row "$target" "$ports_dir" | awk -v c="$col" '{ print $c }'
 }
 
-target_kind()        { target_field "$1" 2 "${2:-}"; }
-target_jail()        { target_field "$1" 3 "${2:-}"; }
-target_base_branch() { target_field "$1" 4 "${2:-}"; }
-target_ports_branch(){ target_field "$1" 5 "${2:-}"; }
-target_pkg_repo()    { target_field "$1" 6 "${2:-}"; }
-target_r2_prefix()   { target_field "$1" 7 "${2:-}"; }
+target_kind()         { target_field "$1" 2 "${2:-}"; }
+target_jail()         { target_field "$1" 3 "${2:-}"; }
+target_base_branch()  { target_field "$1" 4 "${2:-}"; }
+target_ports_branch() { target_field "$1" 5 "${2:-}"; }
+target_pkg_repo()     { target_field "$1" 6 "${2:-}"; }
+target_r2_prefix()    { target_field "$1" 7 "${2:-}"; }
 
 target_set_name() {
   printf '%s' "$1" | tr '.-' '__'
@@ -113,72 +112,152 @@ ensure_target_cache_dirs() {
     "$(target_packagesite_dir "$target")"
 }
 
+print_pkglist() {
+  local target="$1"
+  local ports_dir="${2:-${PORTS_DIR:-}}"
+  local kind pkglist_file
+
+  if [ -n "${PORT_FILTER:-}" ]; then
+    printf '%s\n' "$PORT_FILTER" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$'
+    return 0
+  fi
+
+  [ -n "$ports_dir" ] || die "PORTS_DIR is not set"
+  kind="$(target_kind "$target" "$ports_dir")"
+  pkglist_file="${PKG_LIST:-${ports_dir}/poudriere/pkglist.${kind}}"
+  if [ ! -f "$pkglist_file" ] && [ -f "${ports_dir}/poudriere/pkglist" ]; then
+    pkglist_file="${ports_dir}/poudriere/pkglist"
+  fi
+  [ -f "$pkglist_file" ] || die "Package list not found: $pkglist_file"
+
+  awk -v want="$target" '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      skip = 0
+      if (NF >= 2 && $2 ~ /^!/) {
+        n = split(substr($2, 2), ex, ",")
+        for (i = 1; i <= n; i++) if (want != "" && ex[i] == want) skip = 1
+      }
+      if (!skip) print $1
+    }
+  ' "$pkglist_file"
+}
+
 have_jail() {
-  poudriere jail -l -q 2>/dev/null | grep -qx "$1"
+  poudriere jail -l -q </dev/null 2>/dev/null | awk '{print $1}' | grep -qx "$1"
 }
 
 have_tree() {
-  poudriere ports -l -q 2>/dev/null | grep -qx "$1"
+  poudriere ports -l -q </dev/null 2>/dev/null | awk '{print $1}' | grep -qx "$1"
 }
 
 resolve_base_ports_dir() {
   local ptname="$1"
   local dir
-  dir="$(poudriere ports -l 2>/dev/null | awk -v p="$ptname" '$1 == p { print $NF; exit }')"
+  dir="$(poudriere ports -l -q </dev/null 2>/dev/null | awk -v p="$ptname" '$1 == p { print $NF; exit }' || true)"
   if [ -z "$dir" ]; then
     dir="${POUDRIERE_BASEFS}/ports/${ptname}"
   fi
   printf '%s\n' "$dir"
 }
 
+resolve_distfiles_cache() {
+  local cache_dir
+  cache_dir="$(sh -e -c '
+    DISTFILES_CACHE="'"$(ci_cache_root)"'/distfiles"
+    [ -f "'"$POUDRIERE_CONF"'" ] && . "'"$POUDRIERE_CONF"'"
+    [ -f "'"$POUDRIERE_D"'/poudriere.conf" ] && . "'"$POUDRIERE_D"'/poudriere.conf"
+    printf "%s\n" "$DISTFILES_CACHE"
+  ')"
+  printf '%s\n' "${cache_dir:-$(ci_cache_root)/distfiles}"
+}
+
 validate_poudriere_conf() {
-  [ -f "$POUDRIERE_CONF" ] || die "Missing $POUDRIERE_CONF"
-  grep -q '^ZPOOL=' "$POUDRIERE_CONF" || die "ZPOOL= not set in $POUDRIERE_CONF"
+  local extra_conf="${1:-}"
+  if [ -f "$POUDRIERE_CONF" ]; then
+    sh -e -c '. "$1"' _ "$POUDRIERE_CONF" || die "invalid $POUDRIERE_CONF"
+  fi
+  if [ -f "${POUDRIERE_D}/poudriere.conf" ]; then
+    sh -e -c '. "$1"' _ "${POUDRIERE_D}/poudriere.conf" || die "invalid ${POUDRIERE_D}/poudriere.conf"
+  fi
+  if [ -n "$extra_conf" ] && [ -f "$extra_conf" ]; then
+    sh -e -c '. "$1"' _ "$extra_conf" || die "invalid $extra_conf"
+  fi
 }
 
 ensure_poudriere_host_conf() {
-  local cache_root distfiles_dir
-  validate_poudriere_conf
-  cache_root="$(ci_cache_root)"
-  distfiles_dir="${cache_root}/distfiles"
-  mkdir -p "$distfiles_dir" "$POUDRIERE_D"
+  local distfiles_dir zpool_name
+  if [ -f "$POUDRIERE_CONF" ] && \
+     sh -e -c '. "$1" && { [ -n "${ZPOOL:-}" ] || [ "${NO_ZFS:-}" = "yes" ]; }' _ "$POUDRIERE_CONF" >/dev/null 2>&1; then
+    validate_poudriere_conf
+    return 0
+  fi
 
-  if ! grep -q "^DISTFILES_CACHE=" "$POUDRIERE_CONF"; then
-    printf '\nDISTFILES_CACHE=%s\n' "$distfiles_dir" >> "$POUDRIERE_CONF"
+  distfiles_dir="$(ci_cache_root)/distfiles"
+  mkdir -p "$(dirname -- "$POUDRIERE_CONF")" "$POUDRIERE_D" "$distfiles_dir" "$POUDRIERE_BASEFS"
+  zpool_name=""
+  if command -v zpool >/dev/null 2>&1; then
+    zpool_name="$(zpool list -H -o name 2>/dev/null | head -n 1 || true)"
   fi
-  if ! grep -q "^ALLOW_MAKE_JOBS=" "$POUDRIERE_CONF"; then
-    printf 'ALLOW_MAKE_JOBS=yes\n' >> "$POUDRIERE_CONF"
-  fi
+  {
+    if [ -n "$zpool_name" ]; then
+      echo "ZPOOL=$zpool_name"
+      echo "ZROOTFS=/poudriere"
+    else
+      echo "NO_ZFS=yes"
+    fi
+    cat <<EOF
+FREEBSD_HOST=https://download.freebsd.org
+RESOLV_CONF=/etc/resolv.conf
+BASEFS=${POUDRIERE_BASEFS}
+DISTFILES_CACHE=${distfiles_dir}
+USE_PORTLINT=no
+EOF
+  } > "$POUDRIERE_CONF"
+  validate_poudriere_conf
 }
 
 sync_poudriere_config() {
   local target="$1"
   local ports_dir="${2:-${PORTS_DIR:-}}"
-  local setname ccache_dir conf_file make_conf ports_make pkg_repo
+  local setname jail ccache_dir conf_file ports_make pkg_repo
 
   ensure_target_cache_dirs "$target"
   setname="$(target_set_name "$target")"
+  jail="$(target_jail "$target" "$ports_dir")"
   ccache_dir="$(target_ccache_dir "$target")"
   pkg_repo="$(target_pkg_repo "$target" "$ports_dir")"
-  mkdir -p "$POUDRIERE_D"
 
-  # Poudriere runs builds via `exec env -i`, so CCACHE_DIR must be in
-  # <setname>-poudriere.conf rather than passed via shell environment.
+  mkdir -p "$POUDRIERE_D" "$(ci_cache_root)/distfiles" "${POUDRIERE_DATA}/cache/tmp"
+  if [ ! -f "${ccache_dir}/ccache.conf" ]; then
+    cat > "${ccache_dir}/ccache.conf" <<'CC'
+max_size = 50G
+compression = true
+sloppiness = time_macros
+CC
+  fi
+
+  if [ -n "$ports_dir" ] && [ -f "${ports_dir}/poudriere/poudriere.conf" ]; then
+    install -m 0644 "${ports_dir}/poudriere/poudriere.conf" "${POUDRIERE_D}/poudriere.conf"
+  fi
+
+  # Poudriere runs builds via `exec env -i`, so per-target CCACHE_DIR must be in
+  # <setname>-poudriere.conf (sourced after poudriere.conf).
   conf_file="${POUDRIERE_D}/${setname}-poudriere.conf"
   cat > "$conf_file" <<EOF
-# Auto-generated by VaultBSD/ports-publisher for target: ${target}
+# Auto-generated by VaultBSD/ports-publisher for target: ${target} (pkg_repo=${pkg_repo})
 CCACHE_DIR=${ccache_dir}
 CCACHE_STATIC_PREFIX=/usr/local
+BUILD_AS_NON_ROOT=no
 EOF
 
-  make_conf="${POUDRIERE_D}/${setname}-make.conf"
   ports_make="${ports_dir}/poudriere/make.conf"
-  {
-    printf '# Auto-generated by VaultBSD/ports-publisher for target: %s (pkg_repo=%s)\n' "$target" "$pkg_repo"
-    if [ -n "$ports_dir" ] && [ -f "$ports_make" ]; then
-      cat "$ports_make"
-    fi
-  } > "$make_conf"
+  if [ -n "$ports_dir" ] && [ -f "$ports_make" ]; then
+    install -m 0644 "$ports_make" "${POUDRIERE_D}/${setname}-make.conf"
+    install -m 0644 "$ports_make" "${POUDRIERE_D}/${jail}-make.conf"
+  fi
+
+  validate_poudriere_conf "$conf_file"
 }
 
 resolve_freebsd_sets_spec() {
@@ -219,7 +298,7 @@ cache_freebsd_sets() {
 
   manifest_out="${sets_dir}/MANIFEST"
   manifest_tmp="${sets_dir}/.MANIFEST.upstream"
-  log "Fetching MANIFEST from ${base_url}/MANIFEST"
+  log "Fetching MANIFEST from ${base_url}/MANIFEST" >&2
   curl -fsSL --retry 3 -o "$manifest_tmp" "${base_url}/MANIFEST"
 
   : > "${manifest_out}.tmp"
@@ -231,13 +310,13 @@ cache_freebsd_sets() {
     if [ -f "${sets_dir}/${archive}" ]; then
       have="$(sha256 -q "${sets_dir}/${archive}" 2>/dev/null || sha256sum "${sets_dir}/${archive}" | awk '{print $1}')"
       if [ "$have" = "$want" ]; then
-        log "Using cached ${archive} (${ver})"
+        log "Using cached ${archive} (${ver})" >&2
         awk -v f="$archive" '$1 == f { print; exit }' "$manifest_tmp" >> "${manifest_out}.tmp"
         continue
       fi
       rm -f "${sets_dir}/${archive}"
     fi
-    log "Downloading ${base_url}/${archive}"
+    log "Downloading ${base_url}/${archive}" >&2
     curl -fL --retry 3 -o "${sets_dir}/${archive}.part" "${base_url}/${archive}"
     have="$(sha256 -q "${sets_dir}/${archive}.part" 2>/dev/null || sha256sum "${sets_dir}/${archive}.part" | awk '{print $1}')"
     [ "$have" = "$want" ] || die "SHA256 mismatch for ${archive} (${ver})"
@@ -253,61 +332,346 @@ cache_freebsd_sets() {
 ensure_target_jail() {
   local jail="$1"
   local base_branch="$2"
-  local cached ver sets_dir
-  if have_jail "$jail"; then
+  local cached ver sets_dir jail_mnt
+
+  sets_dir=""
+  if ! have_jail "$jail"; then
+    cached="$(cache_freebsd_sets "$base_branch")"
+    ver="${cached%% *}"
+    sets_dir="${cached#* }"
+    log "Creating poudriere jail '$jail' (${ver}) from ${sets_dir}"
+    poudriere jail -c -j "$jail" -v "$ver" -a amd64 -m "url=file://${sets_dir}" </dev/null
+  else
     log "Jail '$jail' already exists"
-    return 0
   fi
-  cached="$(cache_freebsd_sets "$base_branch")"
-  ver="${cached%% *}"
-  sets_dir="${cached#* }"
-  log "Creating poudriere jail '$jail' (${ver}) from ${sets_dir}"
-  poudriere jail -c -j "$jail" -v "$ver" -a amd64 -m "url=file://${sets_dir}"
+
+  jail_mnt="$(poudriere jail -l -q </dev/null 2>/dev/null | awk -v j="$jail" '$1 == j { print $NF; exit }' || true)"
+  [ -n "$jail_mnt" ] && [ -d "$jail_mnt" ] || jail_mnt="${POUDRIERE_BASEFS}/jails/${jail}"
+  if [ ! -f "${jail_mnt}/usr/src/sys/sys/param.h" ]; then
+    if [ -z "$sets_dir" ]; then
+      cached="$(cache_freebsd_sets "$base_branch")"
+      sets_dir="${cached#* }"
+    fi
+    [ -f "${sets_dir}/src.txz" ] || die "Missing ${sets_dir}/src.txz needed for USES=kmod ports"
+    log "Extracting src.txz into ${jail_mnt}/usr/src"
+    tar --unlink -xJpf "${sets_dir}/src.txz" -C "$jail_mnt"
+    [ -f "${jail_mnt}/usr/src/sys/sys/param.h" ] || die "src.txz extraction did not populate ${jail_mnt}/usr/src"
+  fi
 }
 
 ensure_ports_tree() {
   local ports_branch="$1"
   local ptname="$2"
+  local ports_dir
   if have_tree "$ptname"; then
     log "Ports tree '$ptname' already exists"
     return 0
   fi
-  log "Creating ports tree '$ptname' (branch ${ports_branch})"
-  poudriere ports -c -p "$ptname" -m git+https -B "$ports_branch"
+  ports_dir="${POUDRIERE_BASEFS}/ports/${ptname}"
+  if [ "${SHALLOW_PORTS_CLONE:-1}" = "1" ]; then
+    log "Cloning shallow ports tree '$ptname' (branch ${ports_branch})"
+    rm -rf -- "$ports_dir"
+    mkdir -p "$(dirname -- "$ports_dir")"
+    git clone --depth=1 --branch "$ports_branch" https://git.freebsd.org/ports.git "$ports_dir" </dev/null
+    poudriere ports -c -p "$ptname" -m null -M "$ports_dir" </dev/null
+  else
+    log "Creating ports tree '$ptname' (branch ${ports_branch})"
+    poudriere ports -c -p "$ptname" -m git+https -B "$ports_branch" </dev/null
+  fi
 }
 
 ensure_overlay_tree() {
   local ports_dir="$1"
   [ -d "$ports_dir" ] || die "Overlay ports dir missing: $ports_dir"
   if have_tree "$OVERLAY_NAME"; then
-    poudriere ports -d -p "$OVERLAY_NAME" -k >/dev/null 2>&1 || true
+    poudriere ports -d -k -y -p "$OVERLAY_NAME" </dev/null >/dev/null 2>&1 || true
   fi
-  poudriere ports -c -p "$OVERLAY_NAME" -m null -M "$ports_dir"
+  poudriere ports -c -p "$OVERLAY_NAME" -m null -M "$ports_dir" </dev/null
 }
 
 align_base_tree_to_pkg_repo() {
   local target="$1"
   local ports_dir="${2:-${PORTS_DIR:-}}"
-  local pkg_repo ports_branch ptname base_ports_dir
+  local pkg_repo ports_branch ptname jail base_branch base_ports_dir
+  local abi_major site_dir cache tmp url curl_rc target_sha current_sha
+
+  [ "${ALIGN_BASE_TREE:-${ALIGN_PORTS_TO_PKG_REPO:-1}}" = "1" ] || return 0
+
   pkg_repo="$(target_pkg_repo "$target" "$ports_dir")"
   ports_branch="$(target_ports_branch "$target" "$ports_dir")"
+  jail="$(target_jail "$target" "$ports_dir")"
+  base_branch="$(target_base_branch "$target" "$ports_dir")"
   ptname="$(ports_tree_name "$ports_branch")"
   base_ports_dir="$(resolve_base_ports_dir "$ptname")"
-  log "Target '${target}' uses base tree '${ptname}' (${base_ports_dir}) with pkg_repo='${pkg_repo}'"
+
+  if [ ! -d "${base_ports_dir}/.git" ]; then
+    log "WARNING: ${base_ports_dir} is not a git checkout; skipping pkg-repo alignment"
+    return 0
+  fi
+
+  abi_major="$(poudriere jail -l -q </dev/null 2>/dev/null | awk -v j="$jail" '$1 == j { split($2, v, "."); print v[1]; exit }' || true)"
+  case "$abi_major" in
+    ''|*[!0-9]*)
+      case "$base_branch" in
+        releng/*) abi_major="${base_branch#releng/}"; abi_major="${abi_major%%.*}" ;;
+        stable/*) abi_major="${base_branch#stable/}"; abi_major="${abi_major%%.*}" ;;
+        main)     abi_major=16 ;;
+      esac
+      ;;
+  esac
+  case "$abi_major" in
+    ''|*[!0-9]*)
+      log "WARNING: could not determine ABI major version for jail '$jail'; skipping pkg-repo alignment"
+      return 0
+      ;;
+  esac
+
+  site_dir="$(target_packagesite_dir "$target")"
+  mkdir -p "$site_dir"
+  cache="${site_dir}/packagesite.pkg"
+  tmp="${cache}.tmp.$$"
+  url="https://pkg.FreeBSD.org/FreeBSD:${abi_major}:amd64/${pkg_repo}/packagesite.pkg"
+
+  rm -f -- "$tmp"
+  curl_rc=0
+  if [ -f "$cache" ]; then
+    curl -fsSL -z "$cache" -o "$tmp" "$url" || curl_rc=$?
+  else
+    curl -fsSL -o "$tmp" "$url" || curl_rc=$?
+  fi
+  if [ "$curl_rc" -ne 0 ]; then
+    rm -f -- "$tmp"
+    log "WARNING: failed to fetch $url (rc=$curl_rc); continuing with current $ptname checkout"
+    return 0
+  fi
+  if [ -s "$tmp" ]; then
+    chmod 0644 "$tmp"
+    mv -f -- "$tmp" "$cache"
+  else
+    rm -f -- "$tmp"
+  fi
+  [ -s "$cache" ] || {
+    log "WARNING: empty packagesite cache $cache; continuing with current $ptname checkout"
+    return 0
+  }
+
+  target_sha="$(tar -xOf "$cache" packagesite.yaml 2>/dev/null | awk '
+    /"ports_top_checkout_unclean":"no"/ {
+      ts = ""; sha = ""
+      if (match($0, /"build_timestamp":"[^"]+"/)) {
+        ts = substr($0, RSTART + 19, RLENGTH - 20)
+      }
+      if (match($0, /"ports_top_git_hash":"[^"]+"/)) {
+        sha = substr($0, RSTART + 22, RLENGTH - 23)
+      }
+      if (ts != "" && sha != "" && ts > best_ts) {
+        best_ts = ts
+        best_sha = sha
+      }
+    }
+    END { print best_sha }
+  ' || true)"
+
+  if ! printf '%s\n' "$target_sha" | grep -Eq '^[0-9a-f]{40}$'; then
+    log "WARNING: could not extract valid ports_top_git_hash from $cache (got '${target_sha}'); continuing with current $ptname checkout"
+    return 0
+  fi
+
+  current_sha="$(git -C "$base_ports_dir" rev-parse HEAD 2>/dev/null || true)"
+  if [ "$current_sha" = "$target_sha" ]; then
+    log "Base tree $ptname already aligned to FreeBSD:${abi_major}:amd64/$pkg_repo ($target_sha)"
+    return 0
+  fi
+
+  log "Aligning base tree $ptname ($current_sha -> $target_sha) to FreeBSD:${abi_major}:amd64/$pkg_repo"
+  if ! git -C "$base_ports_dir" cat-file -e "${target_sha}^{commit}" 2>/dev/null; then
+    if ! git -C "$base_ports_dir" fetch --depth=1 origin "$target_sha" </dev/null; then
+      log "WARNING: failed to fetch $target_sha for $ptname; continuing with $current_sha"
+      return 0
+    fi
+  fi
+  if ! git -C "$base_ports_dir" checkout -q -f -B "aligned-FreeBSD-${abi_major}-${pkg_repo}" "$target_sha" </dev/null; then
+    log "WARNING: failed to checkout $target_sha in $base_ports_dir; continuing with $current_sha"
+    return 0
+  fi
+}
+
+find_release_asset_api_url() {
+  local target_name="$1"
+  if command -v jq >/dev/null 2>&1; then
+    jq -r --arg n "$target_name" '.assets[]? | select(.name == $n) | .url // empty' | head -n 1
+    return 0
+  fi
+  tr '{},' '\n' | awk -v want="$target_name" '
+    /"url"[[:space:]]*:[[:space:]]*"https:\/\/api\.github\.com\/repos\/[^"]+\/releases\/assets\/[0-9]+"/ {
+      u = $0
+      sub(/^.*"url"[[:space:]]*:[[:space:]]*"/, "", u)
+      sub(/".*$/, "", u)
+      cur_url = u
+    }
+    /"name"[[:space:]]*:[[:space:]]*"/ {
+      n = $0
+      sub(/^.*"name"[[:space:]]*:[[:space:]]*"/, "", n)
+      sub(/".*$/, "", n)
+      if (n == want && cur_url != "") {
+        print cur_url
+        exit
+      }
+    }
+  '
 }
 
 prefetch_vaultbsd_distfiles_for_port() {
-  local origin="$1"
-  local ports_dir="$2"
-  local port_dir="${ports_dir}/${origin}"
-  local distinfo url_base distfiles_dir
-  [ -d "$port_dir" ] || return 0
-  distinfo="${port_dir}/distinfo"
-  [ -f "$distinfo" ] || return 0
-  distfiles_dir="$(ci_cache_root)/distfiles"
-  mkdir -p "$distfiles_dir"
-  url_base="$(make -C "$port_dir" -V MASTER_SITES 2>/dev/null | awk '{print $1}')"
-  [ -n "$url_base" ] || return 0
-  # Standard poudriere fetch handles distfiles unless custom; keep cached distfiles dir ready.
-  return 0
+  local item="$1"
+  local base_ports_dir="$2"
+  local distfiles_cache="$3"
+  local allow_unverified="${4:-0}"
+  local origin flavor portdir vars
+  local use_gh gh_account gh_project gh_tagname master_sites distfiles dist_subdir distinfo_file
+  local df_spec df df_group source_kind rel_repo rel_tag ms ms_url ms_group rest
+  local rel dest expected_sha tmp fetched url meta asset_api_url got_sha
+
+  [ -n "${PORTS_REPO_TOKEN:-}" ] || return 0
+
+  case "$item" in
+    *@*) origin="${item%%@*}"; flavor="${item#*@}" ;;
+    *)   origin="$item"; flavor="" ;;
+  esac
+  portdir="${PORTS_DIR}/${origin}"
+  [ -d "$portdir" ] || return 0
+
+  # shellcheck disable=SC2086
+  vars="$(make -C "$portdir" PORTSDIR="$base_ports_dir" ${flavor:+FLAVOR="$flavor"} \
+    -V USE_GITHUB -V GH_ACCOUNT -V GH_PROJECT -V GH_TAGNAME -V MASTER_SITES -V DISTFILES -V DIST_SUBDIR -V DISTINFO_FILE)"
+  {
+    IFS= read -r use_gh
+    IFS= read -r gh_account
+    IFS= read -r gh_project
+    IFS= read -r gh_tagname
+    IFS= read -r master_sites
+    IFS= read -r distfiles
+    IFS= read -r dist_subdir
+    IFS= read -r distinfo_file
+  } <<EOF
+$vars
+EOF
+  case "$distinfo_file" in
+    /*) ;;
+    *)  distinfo_file="${portdir}/${distinfo_file}" ;;
+  esac
+
+  for df_spec in $distfiles; do
+    case "$df_spec" in
+      *:*) df="${df_spec%%:*}"; df_group="${df_spec#*:}" ;;
+      *)   df="$df_spec"; df_group="" ;;
+    esac
+
+    source_kind=""
+    rel_repo=""
+    rel_tag=""
+
+    if [ "$use_gh" = "yes" ] && [ "$gh_account" = "VaultBSD" ] && [ -n "$gh_project" ] && [ -n "$gh_tagname" ]; then
+      case "$df" in
+        "VaultBSD-${gh_project}-"*_GH0.tar.gz)
+          source_kind="gh_archive"
+          ;;
+      esac
+    fi
+
+    if [ -z "$source_kind" ]; then
+      for ms in $master_sites; do
+        case "$ms" in
+          *://*:*)
+            case "${ms##*:}" in
+              */*|'') ms_url="$ms"; ms_group="" ;;
+              *)      ms_url="${ms%:*}"; ms_group="${ms##*:}" ;;
+            esac
+            ;;
+          *) ms_url="$ms"; ms_group="" ;;
+        esac
+        if [ "$df_group" != "$ms_group" ]; then
+          continue
+        fi
+        case "$ms_url" in
+          https://github.com/VaultBSD/*/releases/download/*)
+            rest="${ms_url#https://github.com/VaultBSD/}"
+            rel_repo="${rest%%/releases/download/*}"
+            rel_tag="${rest#*/releases/download/}"
+            rel_tag="${rel_tag%/}"
+            if [ -n "$rel_repo" ] && [ -n "$rel_tag" ]; then
+              source_kind="gh_release"
+              break
+            fi
+            ;;
+        esac
+      done
+    fi
+
+    [ -n "$source_kind" ] || continue
+
+    rel="${dist_subdir:+$dist_subdir/}${df}"
+    dest="${distfiles_cache}/${rel}"
+    expected_sha=""
+    if [ -f "$distinfo_file" ]; then
+      expected_sha="$(awk -v r="$rel" '
+        /^SHA256 \(/ {
+          s = $2
+          sub(/^\(/, "", s)
+          sub(/\)$/, "", s)
+          if (s == r) { print $4; exit }
+        }
+      ' "$distinfo_file")"
+    fi
+    if [ -z "$expected_sha" ] && [ "$allow_unverified" != "1" ]; then
+      die "no SHA256 entry for '$rel' in $distinfo_file"
+    fi
+
+    if [ -n "$expected_sha" ] && [ -f "$dest" ] && [ "$(sha256 -q "$dest" 2>/dev/null || sha256sum "$dest" | awk '{print $1}')" = "$expected_sha" ]; then
+      continue
+    fi
+
+    mkdir -p "$(dirname -- "$dest")"
+    tmp="${dest}.tmp.$$"
+    rm -f -- "$tmp"
+
+    if [ "$source_kind" = "gh_archive" ]; then
+      log "Pre-fetching VaultBSD archive $rel ($gh_project @ $gh_tagname)"
+      fetched=0
+      for url in \
+        "https://codeload.github.com/VaultBSD/${gh_project}/tar.gz/${gh_tagname}" \
+        "https://github.com/VaultBSD/${gh_project}/archive/${gh_tagname}.tar.gz"
+      do
+        if printf 'header = "Authorization: Bearer %s"\n' "$PORTS_REPO_TOKEN" | \
+            curl -fsSL --config - -o "$tmp" "$url"; then
+          fetched=1
+          break
+        fi
+        rm -f -- "$tmp"
+      done
+      [ "$fetched" -eq 1 ] || die "failed to fetch $rel from VaultBSD/$gh_project ($gh_tagname)"
+    else
+      log "Pre-fetching VaultBSD release asset $rel (VaultBSD/$rel_repo @ $rel_tag)"
+      meta="$(printf 'header = "Authorization: Bearer %s"\n' "$PORTS_REPO_TOKEN" | \
+        curl -fsSL --config - -H "Accept: application/vnd.github+json" \
+          "https://api.github.com/repos/VaultBSD/${rel_repo}/releases/tags/${rel_tag}")" || \
+        die "failed to query release VaultBSD/${rel_repo}@${rel_tag}"
+      asset_api_url="$(printf '%s' "$meta" | find_release_asset_api_url "$df")"
+      [ -n "$asset_api_url" ] || die "asset '$df' not found in VaultBSD/${rel_repo}@${rel_tag}"
+      printf 'header = "Authorization: Bearer %s"\n' "$PORTS_REPO_TOKEN" | \
+        curl -fsSL --config - -H "Accept: application/octet-stream" -o "$tmp" "$asset_api_url" || {
+        rm -f -- "$tmp"
+        die "failed to download asset '$df' from VaultBSD/${rel_repo}@${rel_tag}"
+      }
+    fi
+
+    if [ -n "$expected_sha" ]; then
+      got_sha="$(sha256 -q "$tmp" 2>/dev/null || sha256sum "$tmp" | awk '{print $1}')"
+      if [ "$got_sha" != "$expected_sha" ]; then
+        rm -f -- "$tmp"
+        die "checksum mismatch for $rel (got $got_sha, expected $expected_sha)"
+      fi
+    fi
+    chmod 0644 "$tmp"
+    mv -f -- "$tmp" "$dest"
+  done
 }
