@@ -52,8 +52,9 @@ target_pkg_dir="$(target_packages_dir "$TARGET")"
 ensure_target_cache_dirs "$TARGET"
 if [ -L "${pkgdir}/All" ] && [ ! -e "${pkgdir}/All" ]; then
   rm -f -- "${pkgdir}/All"
+elif [ -d "${pkgdir}/All" ] && [ ! -L "${pkgdir}/All" ]; then
+  rm -rf -- "${pkgdir}/All"
 fi
-mkdir -p "${pkgdir}/All"
 
 if [ -n "${SEED_DIR:-}" ] && [ -d "$SEED_DIR" ]; then
   seeded=0
@@ -68,6 +69,11 @@ fi
 cached_seeded=0
 for cpkg in "${target_pkg_dir}/All"/*.pkg; do
   [ -e "$cpkg" ] || continue
+  if [ ! -e "${pkgdir}/All" ]; then
+    mkdir -p "${pkgdir}/.real_seed/All"
+    ln -sfn .real_seed "${pkgdir}/.latest"
+    ln -sfn .latest/All "${pkgdir}/All"
+  fi
   bname="$(basename -- "$cpkg")"
   if [ ! -e "${pkgdir}/All/${bname}" ]; then
     cp -p -- "$cpkg" "${pkgdir}/All/${bname}"
