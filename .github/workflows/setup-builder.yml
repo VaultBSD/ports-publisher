@@ -1,70 +1,55 @@
 name: Set up poudriere builder
 
-# Manual only. Smoke-tests creating the poudriere jail and base ports tree for
-# the selected target inside a GitHub-hosted FreeBSD VM.
 on:
   workflow_dispatch:
     inputs:
-      ports_ref:
-        description: "VaultBSD/ports ref providing poudriere/targets.conf"
-        required: true
-        default: "main"
-        type: string
       target:
-        description: "Target to bootstrap (or 'all')"
+        description: Target to initialize (or "all")
         required: true
-        default: "releng-15.2"
+        default: all
         type: choice
         options:
-          - releng-15.2
-          - releng-15.1
           - all
-
-permissions:
-  contents: read
-
-concurrency:
-  group: vaultbsd-ports-publish
-  cancel-in-progress: false
+          - kmods-release-15.2
+          - kmods-stable-15
+          - ports-quarterly
+          - ports-latest
+      ports_ref:
+        description: VaultBSD/ports ref for targets.conf
+        required: false
+        default: main
+        type: string
+      update:
+        description: Update existing ports trees
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   setup:
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    timeout-minutes: 360
+    runs-on: [self-hosted, freebsd, amd64, poudriere]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout ports-publisher
+        uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          path: publisher
+
+      - name: Checkout VaultBSD/ports
+        uses: actions/checkout@v4
         with:
           repository: VaultBSD/ports
           ref: ${{ inputs.ports_ref }}
-          token: ${{ secrets.PORTS_REPO_TOKEN }}
           path: ports
-          persist-credentials: false
-      - name: Free disk space on host runner
-        run: bash scripts/free-runner-disk.sh
-      - name: Create jails and ports trees in FreeBSD VM
-        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+
+      - name: Initialize poudriere jails, trees, and per-target cache dirs
         env:
-          REQ_TARGET: ${{ inputs.target }}
-        with:
-          release: "15.2-zfs"
-          mem: "8192"
-          envs: "REQ_TARGET"
-          sync: rsync
-          copyback: false
-          prepare: |
-            pkg install -y poudriere git-lite jq sqlite3 ccache-static
-          run: |
-            export PORTS_DIR="$GITHUB_WORKSPACE/ports"
-            if [ "$REQ_TARGET" = all ]; then
-              sh scripts/setup-builder.sh
-            else
-              sh scripts/setup-builder.sh "$REQ_TARGET"
-            fi
-            poudriere jail -l
-            poudriere ports -l
-            zpool list
-            df -h
+          PORTS_DIR: ${{ github.workspace }}/ports
+        run: |
+          if [ "${{ inputs.update }}" = "true" ]; then
+            sh publisher/scripts/setup-builder.sh "${{ inputs.target }}" --update
+          else
+            sh publisher/scripts/setup-builder.sh "${{ inputs.target }}"
+          fi
+          poudriere jail -l
+          poudriere ports -l
+          ls -la /var/cache/ci/targets

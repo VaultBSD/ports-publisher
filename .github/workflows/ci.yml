@@ -1,28 +1,33 @@
 name: CI
 
 on:
-  workflow_dispatch:
-  pull_request:
   push:
     branches: [main]
-
-permissions:
-  contents: read
+  pull_request:
+    branches: [main]
 
 jobs:
-  shell-syntax:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  lint-and-test:
+    runs-on: [self-hosted, linux, podman]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout ports-publisher
+        uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - name: Check shell script syntax and lint
+          path: publisher
+
+      - name: Checkout VaultBSD/ports
+        uses: actions/checkout@v4
+        with:
+          repository: VaultBSD/ports
+          ref: main
+          path: ports
+
+      - name: Syntax check & ShellCheck
         run: |
-          set -eu
-          for f in scripts/*.sh; do bash -n "$f"; done
-          for f in scripts/lib.sh scripts/setup-builder.sh scripts/build-target.sh scripts/makesum-port.sh; do sh -n "$f"; done
-          if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck -S warning -s sh -e SC1091,SC2034 scripts/lib.sh scripts/setup-builder.sh scripts/build-target.sh scripts/makesum-port.sh
-            shellcheck -S warning scripts/publish-r2.sh scripts/free-runner-disk.sh
-          fi
+          sh -n publisher/scripts/*.sh
+          shellcheck -S warning publisher/scripts/*.sh
+
+      - name: Target cache isolation unit tests
+        env:
+          PORTS_DIR: ${{ github.workspace }}/ports
+        run: sh publisher/scripts/test-target-caches.sh

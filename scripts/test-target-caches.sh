@@ -1,0 +1,81 @@
+#!/bin/sh
+# shellcheck shell=dash
+set -eu
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+
+TMP_ROOT="$(mktemp -d)"
+trap 'rm -rf "$TMP_ROOT"' EXIT
+
+export CI_CACHE_ROOT="${TMP_ROOT}/ci"
+export POUDRIERE_D="${TMP_ROOT}/poudriere.d"
+export POUDRIERE_CONF="${TMP_ROOT}/poudriere.conf"
+printf 'ZPOOL=zroot\n' > "$POUDRIERE_CONF"
+
+if [ -z "${PORTS_DIR:-}" ]; then
+  PORTS_DIR="$(CDPATH='' cd -- "${SCRIPT_DIR}/../../ports" && pwd)"
+fi
+export PORTS_DIR
+
+# shellcheck source=lib.sh
+. "${SCRIPT_DIR}/lib.sh"
+
+targets="$(list_targets "$PORTS_DIR")"
+count="$(printf '%s\n' "$targets" | wc -l | tr -d ' ')"
+[ "$count" -eq 4 ] || die "Expected 4 targets in targets.conf, got $count"
+
+seen_sets=""
+seen_masters=""
+seen_ccache=""
+seen_pkgs=""
+seen_r2=""
+
+assert_unique() {
+  local val="$1"
+  local list="$2"
+  local label="$3"
+  case " $list " in
+    *" $val "*) die "Duplicate ${label}: ${val}" ;;
+  esac
+}
+
+for t in $targets; do
+  read_target_row "$t" "$PORTS_DIR" >/dev/null
+  setname="$(target_set_name "$t")"
+  master="$(target_mastername "$t" "$PORTS_DIR")"
+  ccache="$(target_ccache_dir "$t")"
+  pkgs="$(target_packages_dir "$t")"
+  r2="$(target_r2_prefix "$t" "$PORTS_DIR")"
+
+  assert_unique "$setname" "$seen_sets" "setname"
+  assert_unique "$master" "$seen_masters" "mastername"
+  assert_unique "$ccache" "$seen_ccache" "ccache_dir"
+  assert_unique "$pkgs" "$seen_pkgs" "packages_dir"
+  assert_unique "$r2" "$seen_r2" "r2_prefix"
+
+  seen_sets="${seen_sets} ${setname}"
+  seen_masters="${seen_masters} ${master}"
+  seen_ccache="${seen_ccache} ${ccache}"
+  seen_pkgs="${seen_pkgs} ${pkgs}"
+  seen_r2="${seen_r2} ${r2}"
+
+  sync_poudriere_config "$t" "$PORTS_DIR"
+  [ -d "$ccache" ] || die "Missing ccache dir: $ccache"
+  [ -d "${pkgs}/All" ] || die "Missing packages/All dir: ${pkgs}/All"
+  [ -d "$(target_packagesite_dir "$t")" ] || die "Missing packagesite dir for $t"
+
+  conf_file="${POUDRIERE_D}/${setname}-poudriere.conf"
+  [ -f "$conf_file" ] || die "Missing ${conf_file}"
+  grep -qx "CCACHE_DIR=${ccache}" "$conf_file" || die "Missing CCACHE_DIR in ${conf_file}"
+done
+
+spec_rel="$(resolve_freebsd_sets_spec "releng/15.2")"
+[ "${spec_rel%% *}" = "15.2-RELEASE" ] || die "Unexpected releng/15.2 version: $spec_rel"
+
+spec_st="$(resolve_freebsd_sets_spec "stable/15")"
+case "${spec_st%% *}" in
+  15*-STABLE) ;;
+  *) die "Unexpected stable/15 version: $spec_st" ;;
+esac
+
+log "All target cache isolation tests passed (${count} targets)"

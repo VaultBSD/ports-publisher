@@ -1,39 +1,53 @@
 #!/bin/sh
-# Idempotent setup of the FreeBSD builder host for poudriere.
-# Creates, for every selected target (all in poudriere/targets.conf by default):
-#   * a poudriere jail (binary release sets + src.txz for releng/*; src build otherwise)
-#   * a base ports tree (quarterly branch for releng-*, main otherwise)
-# and installs poudriere/make.conf for each jail.
-#
-# Usage (as root): PORTS_DIR=/path/to/VaultBSD/ports scripts/setup-builder.sh [target]
 set -eu
-. "$(dirname -- "$0")/lib.sh"
-require_ports_dir
 
-[ "$(uname -s)" = FreeBSD ] || die "must run on FreeBSD"
-[ "$(id -u)" -eq 0 ] || die "must run as root"
-command -v poudriere >/dev/null 2>&1 || die "poudriere is not installed"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+# shellcheck source=lib.sh
+. "${SCRIPT_DIR}/lib.sh"
 
-pkg info -e ccache-static >/dev/null 2>&1 || pkg install -y ccache-static
-ensure_poudriere_host_conf
-sysrc linux_enable=YES >/dev/null || true
-service linux start >/dev/null 2>&1 || true
-
-if [ "$#" -gt 0 ]; then
-  targets="$*"
-else
-  targets=$(list_targets)
+TARGET="${1:-all}"
+UPDATE_EXISTING="${UPDATE_EXISTING:-0}"
+if [ "${2:-}" = "--update" ] || [ "${1:-}" = "--update" ]; then
+  UPDATE_EXISTING=1
+  [ "${1:-}" = "--update" ] && TARGET="all"
 fi
 
-for target in $targets; do
-  jail=$(target_jail "$target")
-  src=$(target_src_branch "$target")
-  pb=$(target_ports_branch "$target")
-  tree=$(ports_tree_name "$pb")
+[ -n "${PORTS_DIR:-}" ] || PORTS_DIR="$(CDPATH='' cd -- "${SCRIPT_DIR}/../../ports" && pwd)"
+export PORTS_DIR
 
-  sync_poudriere_config "$jail"
-  ensure_ports_tree "$tree" "$pb"
-  ensure_target_jail "$jail" "$src"
+ensure_poudriere_host_conf
+
+if [ "$TARGET" = "all" ]; then
+  targets="$(list_targets "$PORTS_DIR")"
+else
+  read_target_row "$TARGET" "$PORTS_DIR" >/dev/null
+  targets="$TARGET"
+fi
+
+seen_trees=""
+for t in $targets; do
+  jail="$(target_jail "$t" "$PORTS_DIR")"
+  base_branch="$(target_base_branch "$t" "$PORTS_DIR")"
+  ports_branch="$(target_ports_branch "$t" "$PORTS_DIR")"
+  ptname="$(ports_tree_name "$ports_branch")"
+
+  log "=== Setting up target: ${t} (jail=${jail}, base=${base_branch}, tree=${ptname}) ==="
+  sync_poudriere_config "$t" "$PORTS_DIR"
+  ensure_target_jail "$jail" "$base_branch"
+  ensure_ports_tree "$ports_branch" "$ptname"
+
+  if [ "$UPDATE_EXISTING" = "1" ]; then
+    case " $seen_trees " in
+      *" $ptname "*) ;;
+      *)
+        log "Updating ports tree '${ptname}'"
+        poudriere ports -u -p "$ptname"
+        seen_trees="${seen_trees} ${ptname}"
+        ;;
+    esac
+  fi
+
+  align_base_tree_to_pkg_repo "$t" "$PORTS_DIR"
 done
 
-log "builder ready"
+log "Builder setup complete for target(s): ${TARGET}"

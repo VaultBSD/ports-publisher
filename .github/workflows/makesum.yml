@@ -1,83 +1,56 @@
-name: Generate port distinfo on FreeBSD
+name: Update port distinfo (makesum)
 
-# Manual only. Computes exact FreeBSD distinfo (including USES=npm:pnpm
-# node-modules archives) inside a FreeBSD VM on GitHub-hosted ubuntu-latest and
-# prints distinfo directly to the job log.
 on:
   workflow_dispatch:
     inputs:
-      origin:
-        description: "Port origin in VaultBSD/ports (e.g. editors/vscode)"
+      port_origin:
+        description: Port origin (e.g. sysutils/vaultbsd-kmod)
         required: true
         type: string
       ports_ref:
-        description: "VaultBSD/ports ref (branch, tag, or SHA)"
-        required: true
-        default: "main"
+        description: VaultBSD/ports branch
+        required: false
+        default: main
         type: string
-      target:
-        description: "Target whose base ports tree/jail is used (default: releng-15.2)"
-        required: true
-        default: "releng-15.2"
-        type: choice
-        options:
-          - releng-15.2
-          - releng-15.1
-          - stable-15
-          - current-16
-
-permissions:
-  contents: read
-
-concurrency:
-  group: vaultbsd-ports-publish
-  cancel-in-progress: false
+      commit_changes:
+        description: Commit and push updated distinfo back to VaultBSD/ports
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   makesum:
-    name: makesum ${{ inputs.origin }} (${{ inputs.target }}) @ ${{ inputs.ports_ref }}
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    timeout-minutes: 120
+    runs-on: [self-hosted, freebsd, amd64, poudriere]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout ports-publisher
+        uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          path: publisher
 
-      - name: Check out VaultBSD/ports
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout VaultBSD/ports
+        uses: actions/checkout@v4
         with:
           repository: VaultBSD/ports
           ref: ${{ inputs.ports_ref }}
           token: ${{ secrets.PORTS_REPO_TOKEN }}
           path: ports
-          persist-credentials: false
 
-      - name: Free disk space on host runner
-        run: bash scripts/free-runner-disk.sh
-
-      - name: Run makesum on FreeBSD VM
-        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+      - name: Run makesum
         env:
-          PORTS_REPO_TOKEN: ${{ secrets.PORTS_REPO_TOKEN }}
-          REQ_ORIGIN: ${{ inputs.origin }}
-          REQ_TARGET: ${{ inputs.target }}
-        with:
-          release: "15.2-zfs"
-          mem: "10240"
-          envs: "PORTS_REPO_TOKEN REQ_ORIGIN REQ_TARGET"
-          sync: rsync
-          copyback: false
-          prepare: |
-            pkg install -y poudriere git-lite jq sqlite3
-          run: |
-            export PORTS_DIR="$GITHUB_WORKSPACE/ports"
-            chmod +x scripts/makesum-port.sh
-            sh scripts/makesum-port.sh "$REQ_ORIGIN" "$REQ_TARGET"
-            echo "=== DISTINFO_BEGIN ==="
-            cat "$GITHUB_WORKSPACE/ports/$REQ_ORIGIN/distinfo"
-            echo "=== DISTINFO_END ==="
-            echo "=== DISTINFO_B64_BEGIN ==="
-            openssl base64 -A -in "$GITHUB_WORKSPACE/ports/$REQ_ORIGIN/distinfo"
-            echo ""
-            echo "=== DISTINFO_B64_END ==="
+          PORTS_DIR: ${{ github.workspace }}/ports
+          PORTS_BRANCH: ${{ inputs.ports_ref }}
+        run: sh publisher/scripts/makesum-port.sh "${{ inputs.port_origin }}"
+
+      - name: Commit and push distinfo
+        if: inputs.commit_changes == true
+        working-directory: ports
+        run: |
+          git config user.name "vaultbsd-bot"
+          git config user.email "bot@vaultbsd.org"
+          git add "${{ inputs.port_origin }}/distinfo"
+          if git diff --cached --quiet; then
+            echo "No distinfo changes to commit"
+          else
+            git commit -m "makesum: update ${{ inputs.port_origin }}/distinfo"
+            git push origin "HEAD:${{ inputs.ports_ref }}"
+          fi

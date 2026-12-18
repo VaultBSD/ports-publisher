@@ -1,201 +1,105 @@
-name: Build with poudriere, sign, and publish VaultBSD packages
+name: Build and publish ports
 
-# Manual only. This workflow holds the ML-DSA-87 catalogue signing key and the
-# R2 write credentials, builds packages inside a FreeBSD 15.2 ZFS VM on
-# GitHub-hosted ubuntu-latest (seeding unchanged packages from R2), and
-# publishes the signed catalogue to Cloudflare R2.
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: "Target repository branch to build"
+        description: Target to build (or "all")
         required: true
-        default: "all"
+        default: kmods-release-15.2
         type: choice
         options:
           - all
-          - releng-15.1
-          - releng-15.2
-          - stable-15
-          - current-16
+          - kmods-release-15.2
+          - kmods-stable-15
+          - ports-quarterly
+          - ports-latest
       ports_ref:
-        description: "VaultBSD/ports ref (branch, tag or SHA) to build"
-        required: true
-        default: "main"
+        description: VaultBSD/ports ref ("auto" resolves per-target ports_branch from targets.conf)
+        required: false
+        default: auto
         type: string
-      refresh_jails:
-        description: "Update base ports trees and rebuild jails first (slow)"
+      port_filter:
+        description: Optional comma-separated port origins to build (e.g. sysutils/foo)
         required: false
-        default: false
-        type: boolean
-      allow_partial:
-        description: "Publish even if some ports failed or are missing (prunes them from R2!)"
-        required: false
-        default: false
-        type: boolean
+        default: ""
+        type: string
       publish:
-        description: "Upload to R2 (disable for a build-and-sign dry run)"
-        required: false
-        default: true
-        type: boolean
-      purge:
-        description: "Delete the target prefix in R2 before uploading (clean republish)"
+        description: Upload built packages to Cloudflare R2 (false runs dry-run)
         required: false
         default: false
         type: boolean
+  repository_dispatch:
+    types: [ports-updated]
 
-permissions:
-  contents: read
-
-# One build/publish at a time: a single R2 catalogue.
 concurrency:
-  group: vaultbsd-ports-publish
+  group: publish-${{ inputs.target || 'all' }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Build ${{ inputs.target }} @ ${{ inputs.ports_ref }}
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    timeout-minutes: 360
-    env:
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      R2_BUCKET: ${{ vars.R2_BUCKET || 'vaultbsd' }}
-      AWS_REGION: auto
-      AWS_DEFAULT_REGION: auto
-      AWS_ENDPOINT_URL_S3: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
-      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-      AWS_EC2_METADATA_DISABLED: "true"
-      AWS_PAGER: ""
+  build-and-publish:
+    runs-on: [self-hosted, freebsd, amd64, poudriere]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout ports-publisher
+        uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          path: publisher
 
-      - name: Check configuration
-        env:
-          PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          PORTS_REPO_TOKEN: ${{ secrets.PORTS_REPO_TOKEN }}
-          PUBLISH: ${{ inputs.publish }}
-          REQ_TARGET: ${{ inputs.target }}
-        run: |
-          set -eu
-          missing=0
-          for v in PKG_SIGNING_KEY PORTS_REPO_TOKEN; do
-            if [ -z "$(printenv "$v")" ]; then echo "::error::Missing secret $v"; missing=1; fi
-          done
-          if [ "$PUBLISH" = "true" ]; then
-            for v in CLOUDFLARE_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
-              if [ -z "$(printenv "$v")" ]; then echo "::error::Missing variable/secret $v"; missing=1; fi
-            done
-          fi
-          case "$REQ_TARGET" in
-            current-16|stable-15|all)
-              echo "::warning::GitHub-hosted FreeBSD VM boots 15.2-RELEASE; releng-15.2 and releng-15.1 are supported natively, while newer kernel targets ($REQ_TARGET) require a matching host kernel."
-              ;;
-          esac
-          exit "$missing"
-
-      - name: Check out VaultBSD/ports
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout VaultBSD/ports (main for targets.conf)
+        uses: actions/checkout@v4
         with:
           repository: VaultBSD/ports
-          ref: ${{ inputs.ports_ref }}
-          token: ${{ secrets.PORTS_REPO_TOKEN }}
+          ref: main
           path: ports
-          persist-credentials: false
 
-      - name: Free disk space on host runner
-        run: bash scripts/free-runner-disk.sh
-
-      - name: Prepare R2 package seed and signing key
+      - name: Build and publish target(s)
         env:
+          PORTS_DIR: ${{ github.workspace }}/ports
+          PORT_FILTER: ${{ inputs.port_filter || '' }}
           PKG_SIGNING_KEY: ${{ secrets.PKG_SIGNING_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          REQ_TARGET: ${{ inputs.target }}
-          PURGE: ${{ inputs.purge && '1' || '0' }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           set -eu
-          b64=$(printf '%s\n' "$PKG_SIGNING_KEY" | base64 -w0)
-          echo "::add-mask::$b64"
-          echo "PKG_SIGNING_KEY_B64=$b64" >> "$GITHUB_ENV"
+          key_file=""
+          cleanup() {
+            [ -n "$key_file" ] && rm -f "$key_file"
+          }
+          trap cleanup EXIT
 
-          if [ "$REQ_TARGET" = all ]; then
-            targets="$(awk '/^[[:space:]]*(#|$)/ { next } { print $1 }' ports/poudriere/targets.conf)"
+          if [ -n "${PKG_SIGNING_KEY:-}" ]; then
+            key_file="$(mktemp)"
+            chmod 0600 "$key_file"
+            printf '%s\n' "$PKG_SIGNING_KEY" > "$key_file"
+            export PKG_SIGNING_KEY_FILE="$key_file"
+          fi
+
+          requested="${{ inputs.target || 'all' }}"
+          req_ref="${{ inputs.ports_ref || 'auto' }}"
+          publish_flag="${{ inputs.publish || false }}"
+          if [ "$publish_flag" = "true" ]; then
+            export DRY_RUN=false
           else
-            targets="$REQ_TARGET"
-          fi
-          if [ "$PURGE" != "1" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
-            for t in $targets; do
-              echo "Seeding existing packages for $t from s3://${R2_BUCKET}/ports/${t}/amd64/All ..."
-              mkdir -p "seed/${t}/All"
-              aws s3 sync "s3://${R2_BUCKET}/ports/${t}/amd64/All" "seed/${t}/All" --only-show-errors || true
-            done
+            export DRY_RUN=true
           fi
 
-      - name: Build and sign in FreeBSD VM
-        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
-        env:
-          PORTS_REPO_TOKEN: ${{ secrets.PORTS_REPO_TOKEN }}
-          REQ_TARGET: ${{ inputs.target }}
-          REFRESH_JAILS: ${{ inputs.refresh_jails && '1' || '0' }}
-          ALLOW_PARTIAL: ${{ inputs.allow_partial && '1' || '0' }}
-          PUBLISH: ${{ inputs.publish }}
-          PURGE: ${{ inputs.purge && '1' || '0' }}
-        with:
-          release: "15.2-zfs"
-          mem: "12288"
-          envs: "PKG_SIGNING_KEY_B64 PORTS_REPO_TOKEN REQ_TARGET REFRESH_JAILS ALLOW_PARTIAL PUBLISH PURGE"
-          sync: rsync
-          copyback: true
-          prepare: |
-            pkg install -y poudriere git-lite jq sqlite3 ccache-static
-          run: |
-            export PORTS_DIR="$GITHUB_WORKSPACE/ports"
-            export AUTO_SETUP_BUILDER=1
-            keyfile="$(umask 077 && mktemp)"
-            trap 'rm -f -- "$keyfile"' EXIT INT TERM HUP
-            printf '%s' "$PKG_SIGNING_KEY_B64" | openssl base64 -d -A > "$keyfile"
-            export PKG_SIGNING_KEY_FILE="$keyfile"
-
-            if [ "$REQ_TARGET" = all ]; then
-              targets="$(awk '/^[[:space:]]*(#|$)/ { next } { print $1 }' "$PORTS_DIR/poudriere/targets.conf")"
-            else
-              targets="$REQ_TARGET"
-            fi
-
-            for t in $targets; do
-              echo "::group::Build $t"
-              SEED_DIR="$GITHUB_WORKSPACE/seed/$t/All" sh scripts/build-target.sh "$t"
-              echo "::endgroup::"
-            done
-            rm -rf -- "$GITHUB_WORKSPACE/seed"
-
-      - name: Publish signed catalogue to R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          REQ_TARGET: ${{ inputs.target }}
-          PUBLISH: ${{ inputs.publish }}
-          PURGE: ${{ inputs.purge && '1' || '0' }}
-        run: |
-          set -eu
-          if [ "$REQ_TARGET" = all ]; then
-            targets="$(awk '/^[[:space:]]*(#|$)/ { next } { print $1 }' ports/poudriere/targets.conf)"
+          if [ "$requested" = "all" ]; then
+            targets="$(awk '!/^[[:space:]]*(#|$)/ { print $1 }' "${PORTS_DIR}/poudriere/targets.conf")"
           else
-            targets="$REQ_TARGET"
+            targets="$requested"
           fi
+
           for t in $targets; do
-            if [ -f "work/${t}/SUMMARY.md" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              cat "work/${t}/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
+            branch="$req_ref"
+            if [ "$branch" = "auto" ]; then
+              branch="$(awk -v tgt="$t" '!/^[[:space:]]*(#|$)/ && $1 == tgt { print $5; exit }' "${PORTS_DIR}/poudriere/targets.conf")"
             fi
-            if [ "$PUBLISH" = "true" ]; then
-              echo "::group::Publish $t"
-              bash scripts/publish-r2.sh "$t"
-              echo "::endgroup::"
-            fi
+            echo "=== Checking out VaultBSD/ports@${branch} for target=${t} ==="
+            git -C "$PORTS_DIR" fetch --depth=1 origin "$branch"
+            git -C "$PORTS_DIR" checkout -f FETCH_HEAD
+
+            sh publisher/scripts/build-target.sh "$t"
+            sh publisher/scripts/publish-r2.sh "$t"
           done

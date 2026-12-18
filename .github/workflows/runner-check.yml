@@ -1,71 +1,31 @@
 name: Runner check
 
-# Proves that jobs run cleanly on GitHub-hosted shared runners (ubuntu-latest +
-# FreeBSD VM via vmactions/freebsd-vm). Manual only (workflow_dispatch).
 on:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   freebsd:
-    name: FreeBSD VM builder (poudriere)
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    runs-on: [self-hosted, freebsd, amd64, poudriere]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check FreeBSD VM and builder tooling
-        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
-        with:
-          release: "15.2-zfs"
-          mem: "8192"
-          sync: rsync
-          copyback: false
-          prepare: |
-            pkg install -y poudriere git-lite jq sqlite3
-          run: |
-            echo "runner.os=$(uname -s) release=$(freebsd-version -ku)"
-            uname -a
-            echo "whoami: $(id -un)"
-            test "$(uname -s)" = FreeBSD
-            test "$(id -u)" -eq 0
-            poudriere version
-            pkg --version
-            git --version
-            jq --version
-            sqlite3 --version
-            zpool list
-            df -h
-            sh -n scripts/build-target.sh scripts/setup-builder.sh scripts/makesum-port.sh scripts/lib.sh
+      - name: Inspect FreeBSD builder VM
+        run: |
+          uname -a
+          freebsd-version -kru
+          poudriere version
+          pkg -v
+          node -v
+          aws --version
+          jq --version
+          sqlite3 --version
+          ccache -V
+          mount -p | grep '/var/cache/ci'
+          ls -la /var/cache/ci
 
   linux:
-    name: Linux host runner (GitHub-hosted)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: [self-hosted, linux, podman]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Show runner identity
-        env:
-          RUNNER_NAME_CTX: ${{ runner.name }}
+      - name: Inspect Linux Podman runner
         run: |
-          set -eu
-          echo "runner.name=$RUNNER_NAME_CTX"
           uname -a
-          echo "whoami: $(id -un)"
-          test "$(uname -s)" = Linux
-          test "$(id -u)" -ne 0
-          aws --version
-          zstd --version
-      - name: Shell syntax
-        run: |
-          set -eu
-          for f in scripts/*.sh; do bash -n "$f"; done
-      - name: Container runtime
-        run: |
-          set -eu
-          docker run --rm docker.io/library/alpine:3 echo 'docker OK'
+          shellcheck --version
+          ls -la /var/cache/ci
