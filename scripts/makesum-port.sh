@@ -14,10 +14,12 @@ target="${2:-ports-latest}"
 ports_branch="$(target_ports_branch "$target" "$PORTS_DIR")"
 ptname="$(ports_tree_name "$ports_branch")"
 
+ensure_ci_cache_healthy
 ensure_poudriere_host_conf
 ensure_ports_tree "$ports_branch" "$ptname"
 align_base_tree_to_pkg_repo "$target" "$PORTS_DIR"
 base_ports_dir="$(resolve_base_ports_dir "$ptname")"
+sync_distfiles_from_host
 distfiles_cache="$(resolve_distfiles_cache)"
 
 for pkg_need in jq sqlite3; do
@@ -41,4 +43,5 @@ make -C "$portdir" \
   makesum
 
 [ -f "${portdir}/distinfo" ] || die "makesum did not produce ${portdir}/distinfo"
+sync_distfiles_to_host || true
 log "Updated ${portdir}/distinfo ($(wc -l < "${portdir}/distinfo" | tr -d ' ') lines)"

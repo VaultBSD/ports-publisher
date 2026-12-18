@@ -29,6 +29,7 @@ repo="${work}/repo"
 rm -rf -- "$work"
 mkdir -p "${repo}/All"
 
+ensure_ci_cache_healthy
 ensure_poudriere_host_conf
 sync_poudriere_config "$TARGET" "$PORTS_DIR"
 ensure_ports_tree "$ports_branch" "$ptname"
@@ -75,6 +76,7 @@ for cpkg in "${target_pkg_dir}/All"/*.pkg; do
 done
 [ "$cached_seeded" -gt 0 ] && log "Seeded $cached_seeded host-cached packages into ${pkgdir}/All"
 
+sync_distfiles_from_host
 if [ -n "${PORTS_REPO_TOKEN:-}" ]; then
   base_ports_dir="$(resolve_base_ports_dir "$ptname")"
   distfiles_cache="$(resolve_distfiles_cache)"
@@ -170,6 +172,8 @@ log "poudriere bulk exit code: $rc (${build_elapsed}s)"
 
 log "Persisting ccache ${ccache_dir}/ -> ${host_ccache_dir}/"
 rsync -a --delete "${ccache_dir}/" "${host_ccache_dir}/" || true
+log "Persisting distfiles -> $(ci_cache_root)/distfiles/"
+sync_distfiles_to_host || true
 
 if [ "$rc" -ne 0 ]; then
   err_dir="${POUDRIERE_DATA}/logs/bulk/${mastername}/latest/logs/errors"

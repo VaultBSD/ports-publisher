@@ -119,6 +119,11 @@ jobs:
             git -C "$PORTS_DIR" fetch --depth=1 origin "$branch"
             git -C "$PORTS_DIR" checkout -f FETCH_HEAD
 
+            if ! ls /var/cache/ci >/dev/null 2>&1; then
+              umount -f /var/cache/ci 2>/dev/null || true
+              mount -t p9fs cicache /var/cache/ci || true
+            fi
+
             pkg_cache="/var/cache/ci/targets/${t}/packages/All"
             if [ "$PURGE" != "1" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
               if [ ! -d "$pkg_cache" ] || [ -z "$(find "$pkg_cache" -maxdepth 1 -name '*.pkg' 2>/dev/null | head -n 1)" ]; then

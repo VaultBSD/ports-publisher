@@ -12,6 +12,7 @@ export POUDRIERE_D="${TMP_ROOT}/poudriere.d"
 export POUDRIERE_CONF="${TMP_ROOT}/poudriere.conf"
 export POUDRIERE_DATA="${TMP_ROOT}/poudriere-data"
 export LOCAL_CCACHE_ROOT="${TMP_ROOT}/local-ccache"
+export LOCAL_DISTFILES_DIR="${TMP_ROOT}/local-distfiles"
 printf 'ZPOOL=zroot\n' > "$POUDRIERE_CONF"
 
 if [ -z "${PORTS_DIR:-}" ]; then
@@ -74,6 +75,7 @@ for t in $targets; do
   conf_file="${POUDRIERE_D}/${setname}-poudriere.conf"
   [ -f "$conf_file" ] || die "Missing ${conf_file}"
   grep -qx "CCACHE_DIR=${local_ccache}" "$conf_file" || die "Missing CCACHE_DIR in ${conf_file}"
+  grep -qx "DISTFILES_CACHE=${LOCAL_DISTFILES_DIR}" "$conf_file" || die "Missing DISTFILES_CACHE in ${conf_file}"
 
   plist_count="$(print_pkglist "$t" "$PORTS_DIR" | wc -l | tr -d ' ')"
   if [ "$kind" = "kmods" ]; then

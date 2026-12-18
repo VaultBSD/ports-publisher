@@ -20,6 +20,7 @@ export PORTS_DIR
 command -v poudriere >/dev/null 2>&1 || die "poudriere is not installed"
 
 pkg info -e ccache-static >/dev/null 2>&1 || pkg install -y ccache-static
+ensure_ci_cache_healthy
 ensure_poudriere_host_conf
 sysrc linux_enable=YES >/dev/null || true
 service linux start >/dev/null 2>&1 || true
