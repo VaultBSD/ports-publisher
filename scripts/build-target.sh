@@ -95,9 +95,14 @@ fi
 host_ccache_dir="$(target_ccache_dir "$TARGET")"
 ccache_dir="$(target_local_ccache_dir "$TARGET")"
 mkdir -p "$host_ccache_dir" "$ccache_dir"
-if [ -n "$(ls -A "$host_ccache_dir" 2>/dev/null || true)" ]; then
-  log "Restoring ccache ${host_ccache_dir}/ -> ${ccache_dir}/"
-  rsync -a "${host_ccache_dir}/" "${ccache_dir}/"
+if [ -z "$(find "$ccache_dir" -mindepth 2 -maxdepth 3 -type f ! -name 'ccache.conf' 2>/dev/null | head -n 1)" ]; then
+  if [ -s "${host_ccache_dir}/ccache.tar" ]; then
+    log "Restoring ccache ${host_ccache_dir}/ccache.tar -> ${ccache_dir}/"
+    tar -xf "${host_ccache_dir}/ccache.tar" -C "$ccache_dir"
+  elif [ -n "$(find "$host_ccache_dir" -mindepth 2 -maxdepth 3 -type f ! -name 'ccache.conf' 2>/dev/null | head -n 1)" ]; then
+    log "Restoring ccache ${host_ccache_dir}/ -> ${ccache_dir}/"
+    rsync -a "${host_ccache_dir}/" "${ccache_dir}/"
+  fi
 fi
 if command -v ccache >/dev/null 2>&1 && [ -d "$ccache_dir" ]; then
   log "ccache stats before build (${ccache_dir}):"
@@ -176,8 +181,13 @@ build_end="$(date +%s)"
 build_elapsed=$((build_end - build_start))
 log "poudriere bulk exit code: $rc (${build_elapsed}s)"
 
-log "Persisting ccache ${ccache_dir}/ -> ${host_ccache_dir}/"
-rsync -a --delete "${ccache_dir}/" "${host_ccache_dir}/" || true
+log "Persisting ccache ${ccache_dir} -> ${host_ccache_dir}/ccache.tar"
+if tar -cf "${host_ccache_dir}/ccache.tar.tmp" -C "$ccache_dir" .; then
+  mv -f "${host_ccache_dir}/ccache.tar.tmp" "${host_ccache_dir}/ccache.tar"
+else
+  rm -f "${host_ccache_dir}/ccache.tar.tmp" || true
+fi
+CCACHE_DIR="$ccache_dir" ccache -s > "${host_ccache_dir}/ccache.stats.txt" 2>/dev/null || true
 log "Persisting distfiles -> $(ci_cache_root)/distfiles/"
 sync_distfiles_to_host || true
 
