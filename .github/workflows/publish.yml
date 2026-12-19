@@ -44,6 +44,11 @@ on:
         required: false
         default: false
         type: boolean
+      publish_only:
+        description: Publish cached signed repository to R2 without running poudriere
+        required: false
+        default: false
+        type: boolean
   repository_dispatch:
     types: [ports-updated]
 
@@ -53,7 +58,7 @@ concurrency:
 
 jobs:
   build-and-publish:
-    runs-on: [self-hosted, freebsd, amd64, poudriere]
+    runs-on: ${{ inputs.publish_only && fromJSON('["self-hosted", "linux", "podman"]') || fromJSON('["self-hosted", "freebsd", "amd64", "poudriere"]') }}
     timeout-minutes: 1440
     steps:
       - name: Checkout ports-publisher
@@ -84,18 +89,14 @@ jobs:
           PURGE: ${{ inputs.purge && '1' || '0' }}
         run: |
           set -eu
+          . publisher/scripts/lib.sh
           key_file=""
           cleanup() {
             [ -n "$key_file" ] && rm -f "$key_file"
           }
           trap cleanup EXIT
 
-          [ -n "${PKG_SIGNING_KEY:-}" ] || { echo "::error::Missing secret PKG_SIGNING_KEY"; exit 1; }
-          key_file="$(mktemp)"
-          chmod 0600 "$key_file"
-          printf '%s\n' "$PKG_SIGNING_KEY" > "$key_file"
-          export PKG_SIGNING_KEY_FILE="$key_file"
-
+          PUBLISH_ONLY="${{ inputs.publish_only && '1' || '0' }}"
           requested="${{ inputs.target || 'all' }}"
           req_ref="${{ inputs.ports_ref || 'auto' }}"
           publish_flag="${{ inputs.publish || false }}"
@@ -103,6 +104,23 @@ jobs:
             export DRY_RUN=false
           else
             export DRY_RUN=true
+          fi
+
+          if [ "$PUBLISH_ONLY" = "1" ]; then
+            if ! command -v aws >/dev/null 2>&1; then
+              tmp_aws="$(mktemp -d)"
+              curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "${tmp_aws}/awscliv2.zip"
+              unzip -q "${tmp_aws}/awscliv2.zip" -d "$tmp_aws"
+              "${tmp_aws}/aws/install" --install-dir "${RUNNER_TEMP}/aws-cli" --bin-dir "${RUNNER_TEMP}/bin" --update
+              rm -rf -- "$tmp_aws"
+              export PATH="${RUNNER_TEMP}/bin:${PATH}"
+            fi
+          else
+            [ -n "${PKG_SIGNING_KEY:-}" ] || { echo "::error::Missing secret PKG_SIGNING_KEY"; exit 1; }
+            key_file="$(mktemp)"
+            chmod 0600 "$key_file"
+            printf '%s\n' "$PKG_SIGNING_KEY" > "$key_file"
+            export PKG_SIGNING_KEY_FILE="$key_file"
           fi
 
           if [ "$requested" = "all" ]; then
@@ -120,32 +138,46 @@ jobs:
             git -C "$PORTS_DIR" fetch --depth=1 origin "$branch"
             git -C "$PORTS_DIR" checkout -f FETCH_HEAD
 
-            if ! ls /var/cache/ci >/dev/null 2>&1; then
-              umount -f /var/cache/ci 2>/dev/null || true
-              mount -t p9fs cicache /var/cache/ci || true
-            fi
+            r2_prefix="$(target_r2_prefix "$t" "$PORTS_DIR")"
+            raw_r2="$(target_field "$t" 7 "$PORTS_DIR")"
 
-            pkg_cache="/var/cache/ci/targets/${t}/packages/All"
-            if [ "$PURGE" != "1" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
-              if [ ! -d "$pkg_cache" ] || [ -z "$(find "$pkg_cache" -maxdepth 1 -name '*.pkg' 2>/dev/null | head -n 1)" ]; then
-                r2_prefix="$(awk -v tgt="$t" '!/^[[:space:]]*(#|$)/ && $1 == tgt { print $7; exit }' "${PORTS_DIR}/poudriere/targets.conf")"
-                mkdir -p "$pkg_cache"
-                echo "=== Seeding ${t} from s3://${R2_BUCKET}/${r2_prefix}/All ==="
-                AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
-                AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
-                AWS_DEFAULT_REGION="auto" \
-                aws s3 sync "s3://${R2_BUCKET}/${r2_prefix}/All" "$pkg_cache" \
-                  --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
-                  --only-show-errors || true
+            if [ "$PUBLISH_ONLY" != "1" ]; then
+              if ! ls /var/cache/ci >/dev/null 2>&1; then
+                umount -f /var/cache/ci 2>/dev/null || true
+                mount -t p9fs cicache /var/cache/ci || true
               fi
+
+              pkg_cache="/var/cache/ci/targets/${t}/packages/All"
+              if [ "$PURGE" != "1" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
+                if [ ! -d "$pkg_cache" ] || [ -z "$(find "$pkg_cache" -maxdepth 1 -name '*.pkg' 2>/dev/null | head -n 1)" ]; then
+                  mkdir -p "$pkg_cache"
+                  echo "=== Seeding ${t} from s3://${R2_BUCKET}/${r2_prefix}/All ==="
+                  AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+                  AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+                  AWS_DEFAULT_REGION="auto" \
+                  aws s3 sync "s3://${R2_BUCKET}/${r2_prefix}/All" "$pkg_cache" \
+                    --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                    --only-show-errors || true
+                fi
+              fi
+
+              sh publisher/scripts/build-target.sh "$t"
             fi
 
-            sh publisher/scripts/build-target.sh "$t"
+            if [ "$DRY_RUN" = "false" ] && [ "$PURGE" = "1" ] && [ "$raw_r2" != "$r2_prefix" ]; then
+              echo "=== Pruning stray unprefixed s3://${R2_BUCKET}/${raw_r2}/ ==="
+              AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+              AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+              AWS_DEFAULT_REGION="auto" \
+              aws s3 rm "s3://${R2_BUCKET}/${raw_r2}/" \
+                --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                --recursive --only-show-errors || true
+            fi
+
             bash publisher/scripts/publish-r2.sh "$t"
             rm -rf -- "work/${t}"
 
             if [ "$DRY_RUN" = "false" ]; then
-              r2_prefix="$(awk -v tgt="$t" '!/^[[:space:]]*(#|$)/ && $1 == tgt { print $7; exit }' "${PORTS_DIR}/poudriere/targets.conf")"
               echo "=== Verifying R2 upload at s3://${R2_BUCKET}/${r2_prefix}/ ==="
               AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
               AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \

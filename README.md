@@ -19,7 +19,7 @@ Each target in `VaultBSD/ports/poudriere/targets.conf` has isolated poudriere se
 
 ## Targets
 
-Defined in `VaultBSD/ports/poudriere/targets.conf` (7 columns: `target kind jail base_branch ports_branch pkg_repo r2_prefix`):
+Defined in `VaultBSD/ports/poudriere/targets.conf` (7 columns: `target kind jail base_branch ports_branch pkg_repo r2_prefix`). Column 7 (`<r2-path>`) is published under `s3://vaultbsd/ports/<r2-path>` and served at `https://ports.vaultbsd.org/<r2-path>`:
 
 - `kmods-release-15.2` (`vb152`, `releng/15.2`, `2026Q4`, `FreeBSD:15:amd64/kmods/release-15.2`)
 - `kmods-stable-15` (`vbstable15`, `stable/15`, `main`, `FreeBSD:15:amd64/kmods/stable`)

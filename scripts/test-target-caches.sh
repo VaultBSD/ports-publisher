@@ -58,6 +58,11 @@ for t in $targets; do
   assert_unique "$pkgs" "$seen_pkgs" "packages_dir"
   assert_unique "$r2" "$seen_r2" "r2_prefix"
 
+  case "$r2" in
+    ports/FreeBSD:15:amd64/"${kind}"/*) ;;
+    *) die "Unexpected R2 prefix for ${t} (${kind}): ${r2}" ;;
+  esac
+
   seen_sets="${seen_sets} ${setname}"
   seen_masters="${seen_masters} ${master}"
   seen_ccache="${seen_ccache} ${ccache}"

@@ -9,7 +9,8 @@ POUDRIERE_DATA="${POUDRIERE_DATA:-/usr/local/poudriere/data}"
 OVERLAY_NAME="${OVERLAY_NAME:-vaultbsd_overlay}"
 LOCAL_CCACHE_ROOT="${LOCAL_CCACHE_ROOT:-/var/cache/ccache-targets}"
 LOCAL_DISTFILES_DIR="${LOCAL_DISTFILES_DIR:-/var/cache/distfiles-local}"
-export POUDRIERE_D POUDRIERE_CONF POUDRIERE_BASEFS POUDRIERE_DATA OVERLAY_NAME LOCAL_CCACHE_ROOT LOCAL_DISTFILES_DIR
+R2_ROOT_PREFIX="${R2_ROOT_PREFIX:-ports/}"
+export POUDRIERE_D POUDRIERE_CONF POUDRIERE_BASEFS POUDRIERE_DATA OVERLAY_NAME LOCAL_CCACHE_ROOT LOCAL_DISTFILES_DIR R2_ROOT_PREFIX
 
 log() {
   printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"
@@ -80,7 +81,16 @@ target_jail()         { target_field "$1" 3 "${2:-}"; }
 target_base_branch()  { target_field "$1" 4 "${2:-}"; }
 target_ports_branch() { target_field "$1" 5 "${2:-}"; }
 target_pkg_repo()     { target_field "$1" 6 "${2:-}"; }
-target_r2_prefix()    { target_field "$1" 7 "${2:-}"; }
+target_r2_prefix() {
+  local raw prefix
+  raw="$(target_field "$1" 7 "${2:-}")"
+  prefix="${R2_ROOT_PREFIX:-ports/}"
+  prefix="${prefix%/}"
+  case "$raw" in
+    "${prefix}/"*) printf '%s\n' "$raw" ;;
+    *)             printf '%s/%s\n' "$prefix" "${raw#/}" ;;
+  esac
+}
 
 target_set_name() {
   printf '%s' "$1" | tr '.-' '__'
